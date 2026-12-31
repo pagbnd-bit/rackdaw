@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(rackdaw CXX)
+set(CMAKE_CXX_STANDARD 17)
+find_package(oboe REQUIRED CONFIG)
+add_library(rackdaw SHARED engine.cpp)
+target_link_libraries(rackdaw oboe::oboe)

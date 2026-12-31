@@ -1,0 +1,57 @@
+#pragma once
+#include <cmath>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+struct Sample { std::vector<float> data; float rate; bool custom = false; };
+using SamplePtr = std::shared_ptr<const Sample>;
+
+// Built-in sounds: kick, snare, hat, clap, open hat, tom, rim, cowbell.
+inline SamplePtr builtIn(int d) {
+    static constexpr float length[8] = {.35f, .2f, .05f, .18f, .3f, .25f, .04f, .2f};
+    auto s = std::make_shared<Sample>();
+    s->rate = 48000; s->data.resize(static_cast<size_t>(length[d] * 48000));
+    uint32_t seed = 22222; float last = 0, phase = 0;
+    for (size_t i = 0; i < s->data.size(); ++i) {
+        const float t = i / 48000.f, left = 1 - t / length[d], tau = 6.2831853f;
+        seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;
+        const float white = seed / 2147483648.f - 1, high = white - last;
+        last = white;
+        float v = 0;
+        switch (d) {
+            case 0: phase += (50 + 120 * std::exp(-t * 35)) / 48000; v = .8f * std::sin(tau * phase); break;
+            case 1: v = .35f * white + .25f * std::sin(tau * 190 * t); break;
+            case 2: case 4: v = .2f * high; break;
+            case 3: v = .4f * white * (t < .03f && std::fmod(t, .01f) > .005f ? .2f : 1.f); break;
+            case 5: phase += (90 + 60 * std::exp(-t * 20)) / 48000; v = .6f * std::sin(tau * phase); break;
+            case 6: v = .4f * std::sin(tau * 1700 * t); break;
+            default: v = .15f * ((std::sin(tau * 540 * t) > 0 ? 1 : -1) + (std::sin(tau * 800 * t) > 0 ? 1 : -1));
+        }
+        s->data[i] = v * left * left * left;
+    }
+    return s;
+}
+
+// Eight one-shot sample channels. Change samples only while audio is stopped.
+class Drums {
+public:
+    Drums() { for (int c = 0; c < 8; ++c) { sample[c] = builtIn(c); pos_[c] = -1; } }
+    void reset() { for (auto& p : pos_) p = -1; }
+    void trigger(int mask) { for (int c = 0; c < 8; ++c) if (mask & (1 << c)) pos_[c] = 0; }
+    void add(float* out, int frames, float sr) {
+        for (int c = 0; c < 8; ++c) {
+            if (pos_[c] < 0) continue;
+            const auto& d = sample[c]->data;
+            const double step = sample[c]->rate / sr;
+            for (int i = 0; i < frames; ++i, pos_[c] += step) {
+                const size_t n = static_cast<size_t>(pos_[c]);
+                if (n + 1 >= d.size()) { pos_[c] = -1; break; }
+                out[i] += d[n] + static_cast<float>(pos_[c] - n) * (d[n + 1] - d[n]);
+            }
+        }
+    }
+    SamplePtr sample[8];
+private:
+    double pos_[8];
+};
