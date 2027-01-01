@@ -2,7 +2,7 @@
 #include <array>
 #include <atomic>
 
-struct NoteEvent { int slot, note; bool on; };
+struct NoteEvent { int slot, note; bool on; int velocity; };
 
 // Lock-free queue: one producer (UI thread), one consumer (audio thread).
 class EventQueue {

@@ -10,8 +10,8 @@ android {
         applicationId = "org.rackdaw.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        versionName = "0.0.25"
+        versionCode = 28
+        versionName = "0.0.28"
         externalNativeBuild { cmake {
             arguments += listOf("-DANDROID_STL=c++_shared", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON")
         } }

@@ -11,9 +11,9 @@ class MainActivity : ComponentActivity() {
         Project.restore(this)
         setContent { MaterialTheme(colorScheme = Neon) { Surface { RackScreen() } } }
     }
-    override fun onStart() { super.onStart(); NativeEngine.start() }
+    override fun onStart() { super.onStart(); NativeEngine.start(); Midi.start(this) }
     override fun onStop() {
-        NativeEngine.stop(); Song.playing = false; Project.autosave(this)
+        Midi.stop(); NativeEngine.stop(); Song.playing = false; Project.autosave(this)
         super.onStop()
     }
 }

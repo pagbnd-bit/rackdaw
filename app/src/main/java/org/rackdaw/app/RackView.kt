@@ -103,7 +103,7 @@ fun Machines(edit: (Int) -> Unit) {
                 if (m == null) {
                     NeonText("EMPTY", Color(0xFF777C8C), 14)
                     Spacer(Modifier.weight(1f))
-                    for ((label, type) in listOf("+ Synth" to SYNTH, "+ Drums" to DRUMS, "+ PCM" to PCM, "+ Bass" to BASS))
+                    for ((label, type) in listOf("+ Synth" to SYNTH, "+ Drums" to DRUMS, "+ PCM" to PCM, "+ Bass" to BASS, "+ String" to STRINGS))
                         OutlinedButton({ add(k, type) }) { Text(label, color = Color.White) }
                 } else {
                     val color = accents(m.type).first

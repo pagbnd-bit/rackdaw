@@ -4,7 +4,8 @@ object NativeEngine {
     init { System.loadLibrary("rackdaw") }
     external fun start()
     external fun stop()
-    external fun note(slot: Int, note: Int, on: Boolean)
+    external fun note(slot: Int, note: Int, on: Boolean, velocity: Int)
+    external fun swing(amount: Float)
     external fun type(slot: Int, type: Int)
     external fun cell(slot: Int, index: Int, value: Int)
     external fun arrange(slot: Int, bar: Int, pattern: Int)
@@ -16,6 +17,7 @@ object NativeEngine {
     external fun bank(slot: Int, data: FloatArray?, zones: FloatArray?)
     external fun master(index: Int, value: Float)
     external fun process(data: FloatArray, rate: Int, type: Int, a: Float, b: Float): FloatArray
+    external fun kit(slot: Int, channel: Int, sound: Int)
     external fun tempo(bpm: Float)
     external fun playing(on: Boolean)
     external fun songMode(on: Boolean)

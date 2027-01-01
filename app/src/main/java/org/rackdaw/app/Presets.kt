@@ -28,6 +28,11 @@ fun presetsFor(type: Int) = when (type) {
         p("Vibrato-style sweep", 0 to 2500, 1 to .4, 8 to 5, 9 to .25),
         p("Thin", 0 to 900, 23 to 1),
         p("Metallic", 7 to 7, 20 to .35))
+    STRINGS -> listOf(p("Guitar", 0 to 3000, 1 to .4, 3 to .8, 5 to .3),
+        p("Harp", 0 to 5000, 1 to .15, 3 to 1.6, 5 to 1.2),
+        p("Pizzicato", 0 to 1500, 1 to .6, 3 to .05, 5 to .1),
+        p("Steel", 0 to 8000, 1 to .8, 3 to 1.2, 5 to .5),
+        p("Muted bass", 0 to 500, 1 to .2, 3 to .4, 5 to .08))
     else -> listOf(p("Init", 0 to 600, 1 to .6, 24 to .5, 25 to .5),
         p("Acid squelch", 0 to 400, 1 to .9, 3 to .25, 24 to .8, 25 to .8),
         p("Deep sub", 0 to 250, 1 to .1, 24 to .2, 26 to 1),

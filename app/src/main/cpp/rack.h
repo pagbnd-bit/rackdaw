@@ -15,7 +15,7 @@ public:
     static constexpr int kNotes = 6;  // notes that can start on one step
     static constexpr int kCells = kSteps * kMaxLength * kPatterns * kNotes;
     // Synth cell: note | length in steps << 8 | velocity << 16. Drum cell (first only): channel mask.
-    enum Type { EMPTY, SYNTH, DRUMS, PCM, BASS };
+    enum Type { EMPTY, SYNTH, DRUMS, PCM, BASS, STRINGS };
     // Automation positions per knob: 64 patterns of 128 steps, then 64 song bars of 16.
     static constexpr int kSongAt = 8192, kPoints = kSongAt + kBars * kSteps;
     struct Slot {
@@ -27,7 +27,7 @@ public:
         float left = 0, right = 0; bool live = false;
     };
     Slot slots[kSlots];
-    std::atomic<float> tempo{120}, master[MASTER_COUNT];
+    std::atomic<float> tempo{120}, swing{0}, master[MASTER_COUNT];  // swing 0..0.5
     std::atomic<bool> playing{false}, songMode{false};
     std::atomic<int> position{-1};
 
@@ -71,6 +71,7 @@ public:
     std::unique_ptr<Rack> copy() const {
         auto r = std::make_unique<Rack>();
         r->tempo.store(tempo.load());
+        r->swing.store(swing.load());
         for (int i = 0; i < MASTER_COUNT; ++i) r->master[i].store(master[i].load());
         for (int k = 0; k < kSlots; ++k) {
             const Slot& a = slots[k]; Slot& b = r->slots[k];
@@ -92,7 +93,8 @@ private:
         if (step_ == 0) bar_ = (bar_ + 1) % (song ? std::max(1, songLength()) : 840);  // 840 fits lengths 1-8
         position.store(bar_ * kSteps + step_);
         const double length = sr_ * 15.0 / tempo.load();
-        wait_ += length;
+        // Swing lengthens every first 16th and shortens every second, so bars keep their length.
+        wait_ += length * (1 + (step_ % 2 == 0 ? 1 : -1) * swing.load());
         for (auto& s : slots) {
             int p = s.selected.load(), bar = bar_ % s.lengths[p].load();
             if (song) { const int v = s.song[bar_].load(); p = v < 0 ? -1 : v / kMaxLength; bar = v % kMaxLength; }
@@ -101,7 +103,7 @@ private:
             if (song) follow(s, kSongAt + bar_ * kSteps + step_);
             if (p < 0) continue;
             const int at = ((p * kMaxLength + bar) * kSteps + step_) * kNotes;
-            s.synth.sampled = s.type.load() == PCM; s.synth.bass = s.type.load() == BASS;
+            s.synth.sampled = s.type.load() == PCM; s.synth.bass = s.type.load() == BASS; s.synth.pluck = s.type.load() == STRINGS;
             { const float u = s.held[UNISON].load(); s.synth.unison = std::isnan(u) ? s.params[UNISON].load() : u; }
             if (s.type.load() == DRUMS) { s.drums.trigger(s.cells[at].load()); continue; }
             for (int n = 0; n < kNotes; ++n) {
@@ -129,7 +131,7 @@ private:
             }
             float p[PARAM_COUNT], mono[256] = {};
             for (int i = 0; i < PARAM_COUNT; ++i) { const float v = s.held[i].load(); p[i] = std::isnan(v) ? s.params[i].load() : v; }
-            s.synth.sampled = type == PCM; s.synth.bass = type == BASS;
+            s.synth.sampled = type == PCM; s.synth.bass = type == BASS; s.synth.pluck = type == STRINGS;
             if (type != DRUMS) s.synth.render(mono, n, p);
             else s.drums.add(mono, n, sr_, p + DRUM_VOL);
             for (int f = 0; f < 2; ++f) {

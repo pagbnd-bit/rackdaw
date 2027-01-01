@@ -20,6 +20,7 @@ const val SYNTH = 1
 const val DRUMS = 2
 const val PCM = 3
 const val BASS = 4
+const val STRINGS = 5
 val MasterControls = listOf(
     Control("Low", -12f, 12f, 0f), Control("Mid", -12f, 12f, 0f), Control("High", -12f, 12f, 0f),
     Control("Compress", 0f, 1f, 0f), Control("Reverb", 0f, 1f, 0f), Control("Volume", 0f, 1.5f, 1f),
@@ -51,7 +52,7 @@ class Machine(val type: Int) {
     val samples = mutableStateListOf<String>().apply { repeat(8) { add("") } }  // file names
     val auto = mutableStateMapOf<Int, Float>()  // key = knob * POINTS + position
     var pattern by mutableIntStateOf(0)
-    val name get() = when (type) { SYNTH -> "SubSynth"; PCM -> "PCMSynth"; BASS -> "BassLine"; else -> "Drums" }
+    val name get() = when (type) { SYNTH -> "SubSynth"; PCM -> "PCMSynth"; BASS -> "BassLine"; STRINGS -> "StringSynth"; else -> "Drums" }
 }
 
 const val POINTS = 9216  // automation positions per knob, as in rack.h
@@ -68,6 +69,10 @@ object Song {
     var recording by mutableStateOf(false)
     val master = mutableStateListOf<Float>().apply { addAll(MasterControls.map { it.default }) }
     var noteClip by mutableStateOf(emptyList<Triple<Int, Int, Int>>())
+    var chord by mutableIntStateOf(0)  // index into ChordShapes
+    var swing by mutableFloatStateOf(0f)
+    var ghost by mutableStateOf(false)
+    var focus = 0  // machine that MIDI plays
     var zoomX by mutableIntStateOf(40)  // piano roll: dp per step and per note
     var zoomY by mutableIntStateOf(26)
     var playing by mutableStateOf(false)
@@ -90,6 +95,11 @@ object Song {
     }
 
     fun loadSample(context: Context, k: Int, channel: Int, name: String) {
+        if (name.startsWith("kit:")) {
+            val id = name.drop(4).toIntOrNull()
+            if (id != null && id in KitSounds.indices) NativeEngine.kit(k, channel, id)
+            return
+        }
         val wav = if (name.isEmpty()) null
             else runCatching { readWav(File(context.filesDir, name).readBytes()) }.getOrNull()
         NativeEngine.sample(k, channel, wav?.first, wav?.second ?: 48000)
@@ -186,7 +196,7 @@ fun toast(context: Context, text: String) = Toast.makeText(context, text, Toast.
 object Project {
     private var loaded = false
 
-    private fun encode() = JSONObject().put("version", 8).put("tempo", Song.tempo.toDouble())
+    private fun encode() = JSONObject().put("version", 8).put("tempo", Song.tempo.toDouble()).put("swing", Song.swing.toDouble())
         .put("master", JSONArray(Song.master.toList()))
         .put("machines", JSONArray().apply {
             Song.machines.forEachIndexed { k, m ->
@@ -202,7 +212,7 @@ object Project {
     // Before version 5 there were eight one-bar patterns, and the song held pattern numbers.
     private fun machine(type: Int, cells: Map<Int, Int>, song: List<Int>, params: List<Float>,
                         lengths: List<Int>? = null) = Machine(type).also { m ->
-        require(type in SYNTH..BASS)
+        require(type in SYNTH..STRINGS)
         val old = lengths == null
         cells.forEach { (i, v) -> if (i in 0 until 49152 && v > 0) m.cells[i] = v }
         song.forEachIndexed { i, v -> if (v >= 0) m.song[i] = (if (old) v * 8 else v).coerceAtMost(511) }
@@ -269,6 +279,8 @@ object Project {
             Song.master[i] = (saved?.optDouble(i, c.default.toDouble())?.toFloat() ?: c.default).coerceIn(c.min, c.max)
             NativeEngine.master(i, Song.master[i])
         }
+        Song.swing = o.optDouble("swing", 0.0).toFloat().coerceIn(0f, .5f)
+        NativeEngine.swing(Song.swing)
         History.clear()
         for (k in 0 until 14) Song.put(context, k, found[k])
     }
@@ -285,11 +297,18 @@ object Project {
         Song.put(context, 1, Machine(DRUMS))
     }
 
+    private var written = ""
+
+    // Called every few seconds and on leaving; writes only when something changed.
     fun autosave(context: Context) {
+        if (!loaded) return
         runCatching {
+            val text = encode()
+            if (text == written) return
             val temp = File(context.filesDir, "autosave.tmp")
-            temp.writeText(encode())
+            temp.writeText(text)
             check(temp.renameTo(File(context.filesDir, "autosave.json")))
+            written = text
         }.onFailure { toast(context, "Autosave failed") }
     }
 

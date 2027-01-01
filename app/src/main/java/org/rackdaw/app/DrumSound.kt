@@ -26,6 +26,7 @@ fun DrumSound(k: Int, m: Machine) {
     val context = LocalContext.current
     var channel by remember { mutableIntStateOf(0) }
     var menu by remember { mutableIntStateOf(-1) }
+    var library by remember { mutableIntStateOf(-1) }
     var editing by remember { mutableStateOf<Pair<FloatArray, Int>?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) Song.importSample(context, k, channel, uri)
@@ -36,24 +37,39 @@ fun DrumSound(k: Int, m: Machine) {
         horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         for (c in 0 until 8) Panel(names[c], color, Modifier.width(84.dp)) {
             Box {
-                PadButton(if (m.samples[c].isEmpty()) "SOUND" else "WAV", false, color) {
-                    NativeEngine.note(k, c, true)  // audition
+                PadButton("PLAY", false, color) {
+                    Live.press(k, c)  // audition
                 }
                 TextButton({ menu = c }, Modifier.padding(top = 40.dp)) { Text("Change") }
+                DropdownMenu(library == c, { library = -1 }) {
+                    KitSounds.forEachIndexed { id, name ->
+                        DropdownMenuItem({ Text(name) }, {
+                            library = -1
+                            History.mark()
+                            m.samples[c] = if (id == c) "" else "kit:$id"
+                            Song.loadSample(context, k, c, m.samples[c])
+                            Live.press(k, c)
+                        })
+                    }
+                }
                 DropdownMenu(menu == c, { menu = -1 }) {
+                    DropdownMenuItem({ Text("Generated sounds…") }, { menu = -1; library = c })
                     DropdownMenuItem({ Text("Record") }, { menu = -1; channel = c; editing = FloatArray(2) to 48000 })
                     DropdownMenuItem({ Text("Load WAV") }, { menu = -1; channel = c; pick.launch(arrayOf("audio/*")) })
-                    if (m.samples[c].isNotEmpty()) {
+                    if (m.samples[c].startsWith("sample-")) {
                         DropdownMenuItem({ Text("Edit WAV") }, {
                             menu = -1; channel = c
                             editing = runCatching { readWav(File(context.filesDir, m.samples[c]).readBytes()) }.getOrNull()
                         })
+                    }
+                    if (m.samples[c].isNotEmpty()) {
                         DropdownMenuItem({ Text("Use built-in") }, {
                             menu = -1; History.mark(); m.samples[c] = ""; Song.loadSample(context, k, c, "")
                         })
                     }
                 }
             }
+            Text(channelName(m, c), maxLines = 1)
             Knob(k, m, 27 + c, Modifier.fillMaxWidth(), "VOL")
             Knob(k, m, 35 + c, Modifier.fillMaxWidth(), "TUNE")
             Knob(k, m, 43 + c, Modifier.fillMaxWidth(), "DECAY")

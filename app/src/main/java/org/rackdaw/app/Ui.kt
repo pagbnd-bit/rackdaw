@@ -32,6 +32,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import kotlinx.coroutines.launch
@@ -62,6 +63,9 @@ fun RackScreen() {
     var slot by remember { mutableIntStateOf(0) }
     var sound by remember { mutableStateOf(false) }
     var direction by remember { mutableIntStateOf(1) }
+    Song.focus = slot
+    val appContext = LocalContext.current
+    LaunchedEffect(Unit) { while (true) { delay(15_000); Project.autosave(appContext) } }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(8.dp)) {
         // Screens in swipe order: each synth's sound then its notes; drums have one.
         fun flip(by: Int) {
@@ -167,6 +171,7 @@ private fun Editor(k: Int, m: Machine, sound: Boolean, show: (Boolean) -> Unit, 
         NeonText("${k + 1}. ${m.name}  ", accents(m.type).first)
         if (m.type == DRUMS) Choice("FX", fx) { fx = !fx }
         Choice("SOUND", false) { fx = false; show(true) }
+        Ideas(k, m) { resize(it) }
         Choice("<", false) { select(m.pattern - 1) }
         Text("Pattern ${m.pattern + 1}")
         Choice(">", false) { select(m.pattern + 1) }
@@ -226,13 +231,13 @@ private fun Steps(k: Int, m: Machine, bar: Int) {
         for (row in 0..7) {
             Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Gap) {
                 Box(Modifier.width(72.dp)) {
-                    Text(if (m.samples[row].isEmpty()) names[row] else "WAV ${row + 1}",
+                    Text(channelName(m, row),
                         Modifier.fillMaxWidth().clickable { menu = row })
                     DropdownMenu(menu == row, { menu = -1 }) {
                         DropdownMenuItem({ Text("Load WAV") }, {
                             menu = -1; channel = row; pick.launch(arrayOf("audio/*"))
                         })
-                        DropdownMenuItem({ Text("Use built-in ${names[row]}") }, {
+                        DropdownMenuItem({ Text("Use built-in ${KitSounds[row]}") }, {
                             menu = -1; play(false); History.mark(); m.samples[row] = ""; Song.loadSample(context, k, row, "")
                         })
                     }
@@ -275,6 +280,18 @@ private fun PianoRoll(k: Int, m: Machine) {
     var pasting by remember { mutableStateOf(false) }
     var box by remember { mutableStateOf<Rect?>(null) }
     val across = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    fun hear(note: Int, loud: Int) {
+        scope.launch {
+            NativeEngine.note(k, note, true, loud)
+            try { delay(180) } finally { NativeEngine.note(k, note, false, 0) }
+        }
+    }
+    val stepPx = with(LocalDensity.current) { Song.zoomX.dp.toPx() }
+    LaunchedEffect(current) {
+        val x = (current * stepPx).toInt()
+        if (current >= 0 && (x < across.value || x > across.value + across.viewportSize - stepPx)) across.scrollTo(x)
+    }
     fun choose(t: Int) { tool = t; pasting = false; box = null; if (t != 2) selected = emptySet() }
     fun copy() {
         val notes = selected.mapNotNull { key -> m.cells[key]?.let { key / 6 to it } }
@@ -330,6 +347,16 @@ private fun PianoRoll(k: Int, m: Machine) {
                 if (Song.noteClip.isEmpty()) toast(context, "Nothing copied yet") else pasting = !pasting
             }
             PadButton("DELETE", false, color) { delete() }
+        }
+        PadButton("GHOST", Song.ghost, color) { Song.ghost = !Song.ghost }
+        var shapes by remember { mutableStateOf(false) }
+        Box {
+            PadButton(ChordShapes[Song.chord].first, Song.chord > 0, color) { shapes = true }
+            DropdownMenu(shapes, { shapes = false }) {
+                ChordShapes.forEachIndexed { i, (name, _) ->
+                    DropdownMenuItem({ Text(name) }, { Song.chord = i; shapes = false; choose(0) })
+                }
+            }
         }
         val lengths = listOf(1, 2, 4, 8, 16)
         Dial("LEN", "$length", lengths.indexOf(length) / 4f, color, Modifier.width(64.dp),
@@ -459,9 +486,15 @@ private fun PianoRoll(k: Int, m: Machine) {
                 if (hit == null) {
                     // Not consumed, so a swipe here scrolls; only a clean tap adds a note.
                     if (waitForUpOrCancellation() == null) return@awaitEachGesture
-                    val free = freeAt(here) ?: return@awaitEachGesture toast(context, "Up to 6 notes can start on one step")
                     History.mark()
-                    put(free, noteCell(note, length, velocity))
+                    for (above in ChordShapes[Song.chord].second) {
+                        val pitch = note + above
+                        if (pitch > 96) continue
+                        val free = freeAt(here)
+                        if (free == null) { toast(context, "Up to 6 notes can start on one step"); break }
+                        put(free, noteCell(pitch, length, velocity))
+                        hear(pitch, velocity)
+                    }
                     return@awaitEachGesture
                 }
                 down.consume()  // the touch is on a note, so the roll must not scroll
@@ -502,6 +535,7 @@ private fun PianoRoll(k: Int, m: Machine) {
                         }
                         val next = if (target == key / 6) key else freeAt(target)
                         if (next != null && (next != key || m.cells[key] != v)) {
+                            if ((v and 127) != (m.cells[key]?.and(127))) hear(v and 127, v shr 16)
                             if (next != key) put(key, 0)
                             put(next, v)
                             key = next
@@ -527,6 +561,26 @@ private fun PianoRoll(k: Int, m: Machine) {
             box?.let {
                 drawRect(Color.White.copy(alpha = .15f), it.topLeft, it.size)
                 drawRect(Color.White, it.topLeft, it.size, style = Stroke(1.dp.toPx()))
+            }
+            if (Song.ghost) {
+                // Other synths, as they line up with this pattern in the song; otherwise their selected pattern.
+                val start = m.song.indexOf(m.pattern * 8)
+                for (other in Song.machines) {
+                    if (other == null || other === m || other.type == DRUMS) continue
+                    val tint = accents(other.type).first.copy(alpha = .25f)
+                    for (b in 0 until steps / 16) {
+                        val v = if (start >= 0) other.song.getOrElse(start + b) { -1 }
+                            else other.pattern * 8 + b % other.lengths[other.pattern]
+                        if (v < 0) continue
+                        for ((i, cell) in other.cells) {
+                            if (i / 96 != v) continue  // 96 cells per bar
+                            val at = b * 16 + i / 6 % 16
+                            val row = 96 - (cell and 127)
+                            if (row in 0..60) drawRect(tint, Offset(at * w + 2, row * rowPx + 1),
+                                Size(minOf(cell shr 8 and 255, steps - at) * w - 3, rowPx - 3))
+                        }
+                    }
+                }
             }
             val first = m.pattern * 128
             for ((i, v) in m.cells) {
@@ -723,7 +777,10 @@ private fun Sound(k: Int, m: Machine) {
             if (m.type == PCM) Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) { SoundPicker(k, m); EditPcm(k, m) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (m.type == BASS) {
+                if (m.type == STRINGS) {
+                    KnobPanel("STRING", main, k, m, listOf(0 to "BRIGHT", 1 to "PICK", 3 to "RING", 5 to "DAMP"),
+                        graph = { x -> .5f + .45f * exp(-x * 3f / (.3f + p[3])) * sin(x * 60f) })
+                } else if (m.type == BASS) {
                     Panel("WAVE", other, Modifier.width(112.dp)) {
                         Screen(other) { x ->
                             val t = x * 3 % 1f
@@ -820,6 +877,8 @@ private fun Timeline() {
     val m = Song.machines[picked] ?: return
     val filled = m.cells.keys.map { it / 768 }.toSet()
     Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+        Dial("SWING", "${(Song.swing * 100).roundToInt()}%", Song.swing * 2, Cyan, Modifier.width(72.dp),
+            { Song.swing = it / 2; NativeEngine.swing(Song.swing) }, {}, true)
         NeonText("${m.name} pattern ", accents(m.type).first, 12)
         for (p in 0 until 64) PadButton(if (p in filled) "${p + 1} •" else "${p + 1}", m.pattern == p, accents(m.type).first) {
             m.pattern = p; NativeEngine.select(picked, p)

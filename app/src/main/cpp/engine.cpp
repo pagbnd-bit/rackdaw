@@ -10,7 +10,7 @@ public:
     Rack rack;
     void start() { std::lock_guard<std::mutex> g(lock_); running_ = true; open(); }
     void stop() { std::lock_guard<std::mutex> g(lock_); running_ = false; close(); rack.playing.store(false); }
-    void note(int slot, int n, bool on) { queue_.push({slot, n, on}); }
+    void note(int slot, int n, bool on, int v) { queue_.push({slot, n, on, v}); }
     // The audio stream is closed while the sample is swapped.
     void sample(int slot, int ch, SamplePtr s) {
         std::lock_guard<std::mutex> g(lock_);
@@ -42,8 +42,9 @@ public:
             auto& synth = rack.slots[e.slot].synth;
             synth.sampled = rack.slots[e.slot].type.load() == Rack::PCM;
             synth.bass = rack.slots[e.slot].type.load() == Rack::BASS;
+            synth.pluck = rack.slots[e.slot].type.load() == Rack::STRINGS;
             synth.unison = rack.slots[e.slot].params[UNISON].load();
-            e.on ? synth.noteOn(e.note) : synth.noteOff(e.note);
+            e.on ? synth.noteOn(e.note, e.velocity) : synth.noteOff(e.note);
         }
         rack.process(static_cast<float*>(data), frames);
         return oboe::DataCallbackResult::Continue;
@@ -87,7 +88,7 @@ static Engine engine;
 static Rack::Slot& slot(int k) { return engine.rack.slots[k]; }
 JNI(void, start)(JNIEnv*, jobject) { engine.start(); }
 JNI(void, stop)(JNIEnv*, jobject) { engine.stop(); }
-JNI(void, note)(JNIEnv*, jobject, jint k, jint n, jboolean on) { engine.note(k, n, on); }
+JNI(void, note)(JNIEnv*, jobject, jint k, jint n, jboolean on, jint v) { engine.note(k, n, on, v); }
 JNI(void, type)(JNIEnv*, jobject, jint k, jint t) { slot(k).type.store(t); }
 JNI(void, cell)(JNIEnv*, jobject, jint k, jint i, jint v) { slot(k).cells[i].store(v); }
 JNI(void, arrange)(JNIEnv*, jobject, jint k, jint bar, jint p) { slot(k).song[bar].store(p); }
@@ -97,10 +98,17 @@ JNI(void, select)(JNIEnv*, jobject, jint k, jint p) { slot(k).selected.store(p);
 JNI(void, param)(JNIEnv*, jobject, jint k, jint i, jfloat v) { slot(k).params[i].store(v); slot(k).held[i].store(NAN); }
 JNI(void, automate)(JNIEnv*, jobject, jint k, jint i, jfloat v) { if (i >= 0 && i < LANES * Rack::kPoints) slot(k).lanes[i].store(v); }
 JNI(void, master)(JNIEnv*, jobject, jint i, jfloat v) { engine.rack.master[i].store(v); }
+JNI(void, swing)(JNIEnv*, jobject, jfloat v) { engine.rack.swing.store(v); }
 JNI(void, tempo)(JNIEnv*, jobject, jfloat bpm) { engine.rack.tempo.store(bpm); }
 JNI(void, playing)(JNIEnv*, jobject, jboolean on) { engine.rack.playing.store(on); }
 JNI(void, songMode)(JNIEnv*, jobject, jboolean on) { engine.rack.songMode.store(on); }
 JNI(jint, position)(JNIEnv*, jobject) { return engine.rack.position.load(); }
+// Puts generated sound number id on a drum channel.
+JNI(void, kit)(JNIEnv*, jobject, jint k, jint ch, jint id) {
+    auto s = std::make_shared<Sample>(*builtIn(id));
+    s->custom = true;
+    engine.sample(k, ch, s);
+}
 // A null array restores the built-in sound.
 JNI(void, sample)(JNIEnv* env, jobject, jint k, jint ch, jfloatArray data, jint rate) {
     if (!data) { if (slot(k).drums.sample[ch]->custom) engine.sample(k, ch, builtIn(ch)); return; }

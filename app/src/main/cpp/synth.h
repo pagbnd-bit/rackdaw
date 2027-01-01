@@ -4,6 +4,7 @@
 #include <memory>
 #include <vector>
 #include "params.h"
+#include "strings.h"
 
 struct Zone { int lo, hi, velLo, velHi, root; float cents, gain; int start, end, loopStart, loopEnd; float rate; bool loop; };
 struct Bank { std::vector<float> data; std::vector<Zone> zones; };
@@ -12,14 +13,16 @@ struct Bank { std::vector<float> data; std::vector<Zone> zones; };
 class Synth {
 public:
     void setSampleRate(float sr) { sr_ = sr; reset(); }
-    void reset() { for (auto& v : voices_) v = Voice(); lfo_ = 0; }
+    void reset() { for (auto& v : voices_) v = Voice(); lfo_ = 0; strings_.reset(); }
     // Set only while audio is stopped: voices point into the bank.
     std::shared_ptr<const Bank> bank;
     float unison = 0;  // detune amount for new notes; 0 is off
     bool sampled = false;
+    bool pluck = false;  // StringSynth
     bool bass = false;  // BassLine: one voice with slide and accent  // true for PCMSynth, which is silent until a sound is loaded
     // gate is the length in samples, or -1 to hold until noteOff (the on-screen keyboard).
     void noteOn(int n, int velocity = 100, int gate = -1) {
+        if (pluck) { strings_.noteOn(n, velocity, gate); return; }
         if (bass) {  // a note that starts while another still sounds slides into it
             Voice& v = voices_[0];
             if (!v.on) { v = Voice(); v.freq = 440.f * std::pow(2.f, (n - 69) / 12.f); v.fenv = 1; }
@@ -35,10 +38,11 @@ public:
                 start(n, velocity, gate, &z); ++layers;
             }
     }
-    void noteOff(int n) { for (auto& v : voices_) if (v.gate < 0 && v.note == n) v.on = false; }
-    void releaseSequenced() { for (auto& v : voices_) if (v.gate >= 0) v.on = false; }
+    void noteOff(int n) { strings_.noteOff(n); for (auto& v : voices_) if (v.gate < 0 && v.note == n) v.on = false; }
+    void releaseSequenced() { strings_.releaseSequenced(); for (auto& v : voices_) if (v.gate >= 0) v.on = false; }
     void render(float* out, int frames, const float* p) {
         std::fill(out, out + frames, 0.f);
+        if (pluck) { strings_.render(out, frames, sr_, p); return; }
         if (bass) { renderBass(out, frames, p); return; }
         const float attack = 1.f / (p[ATTACK] * sr_), decay = (1.f - p[SUSTAIN]) / (p[DECAY] * sr_);
         const float release = 1.f / (p[RELEASE] * sr_), k = 2.f - 1.85f * p[RESONANCE];
@@ -153,5 +157,6 @@ private:
         return v;
     }
     Voice voices_[32];
+    Strings strings_;
     float sr_ = 48000, lfo_ = 0;
 };

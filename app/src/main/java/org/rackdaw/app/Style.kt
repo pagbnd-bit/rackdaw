@@ -33,6 +33,7 @@ val Neon = darkColorScheme(primary = Pink, secondary = Cyan, background = Night,
 fun accents(type: Int) = when (type) {
     PCM -> Color(0xFF4DFF91) to Color(0xFFFFC23D)
     BASS -> Color(0xFFFF8A2B) to Color(0xFFFFF04D)
+    STRINGS -> Color(0xFF9D7BFF) to Color(0xFF5CFFE0)
     else -> Cyan to Pink
 }
 
@@ -136,8 +137,8 @@ private fun PianoKey(slot: Int, note: Int, black: Boolean, accent: Color, modifi
             awaitEachGesture {
                 awaitFirstDown()
                 down = true
-                NativeEngine.note(slot, note, true)
-                try { waitForUpOrCancellation() } finally { down = false; NativeEngine.note(slot, note, false) }
+                Live.press(slot, note)
+                try { waitForUpOrCancellation() } finally { down = false; Live.release(slot, note) }
             }
         })
 }
