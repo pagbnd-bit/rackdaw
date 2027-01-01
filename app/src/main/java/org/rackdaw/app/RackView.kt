@@ -80,7 +80,7 @@ private fun Plate(content: @Composable RowScope.() -> Unit) {
 }
 
 @Composable
-private fun Toggle(k: Int, m: Machine, i: Int, label: String, color: Color) {
+fun Toggle(k: Int, m: Machine, i: Int, label: String, color: Color) {
     val on = m.params[i] > .5f
     Box(Modifier.size(40.dp).background(if (on) color else Color(0xFF12131A), RoundedCornerShape(6.dp))
         .border(1.dp, color, RoundedCornerShape(6.dp)).clickable {

@@ -45,7 +45,7 @@ fun NeonText(text: String, color: Color, size: Int = 12) =
 fun Panel(title: String, accent: Color, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
     val shape = RoundedCornerShape(10.dp)
     Column(modifier.background(Brush.verticalGradient(listOf(PanelTop, Night)), shape)
-        .border(2.dp, accent, shape).padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        .border(1.5.dp, accent, shape).padding(3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         NeonText(title, accent)
         content()
     }
@@ -54,7 +54,7 @@ fun Panel(title: String, accent: Color, modifier: Modifier, content: @Composable
 // A glowing line graph; y is 0 at the bottom and 1 at the top.
 @Composable
 fun Screen(color: Color, y: (Float) -> Float) {
-    Canvas(Modifier.fillMaxWidth().height(36.dp).background(Color.Black, RoundedCornerShape(6.dp)).padding(4.dp)) {
+    Canvas(Modifier.fillMaxWidth().height(24.dp).background(Color.Black, RoundedCornerShape(6.dp)).padding(4.dp)) {
         val path = Path()
         for (n in 0..120) {
             val x = n / 120f
@@ -74,7 +74,7 @@ fun Dial(name: String, value: String, position: Float, accent: Color, modifier: 
     val onChange by rememberUpdatedState(change)
     val onDone by rememberUpdatedState(done)
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Canvas(Modifier.size(if (small) 34.dp else 48.dp).pointerInput(Unit) {
+        Canvas(Modifier.size(if (small) 30.dp else 36.dp).pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 down.consume()
@@ -106,7 +106,7 @@ fun Dial(name: String, value: String, position: Float, accent: Color, modifier: 
                 3.dp.toPx(), StrokeCap.Round)
         }
         if (small) NeonText("$name $value", accent, 9)
-        else { NeonText(name, Color.White, 10); NeonText(value, accent, 10) }
+        else { NeonText(name, Color.White, 8); NeonText(value, accent, 8) }
     }
 }
 
