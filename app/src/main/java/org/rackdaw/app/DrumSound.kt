@@ -41,6 +41,7 @@ fun DrumSound(k: Int, m: Machine) {
                 }
                 TextButton({ menu = c }, Modifier.padding(top = 40.dp)) { Text("Change") }
                 DropdownMenu(menu == c, { menu = -1 }) {
+                    DropdownMenuItem({ Text("Record") }, { menu = -1; channel = c; editing = FloatArray(2) to 48000 })
                     DropdownMenuItem({ Text("Load WAV") }, { menu = -1; channel = c; pick.launch(arrayOf("audio/*")) })
                     if (m.samples[c].isNotEmpty()) {
                         DropdownMenuItem({ Text("Edit WAV") }, {
@@ -59,8 +60,8 @@ fun DrumSound(k: Int, m: Machine) {
         }
     }
     editing?.let { (data, rate) ->
-        WaveEditor(data, rate, { result ->
-            saveWave(context, result, rate)?.let {
+        WaveEditor(data, rate, { result, newRate ->
+            saveWave(context, result, newRate)?.let {
                 History.mark(); m.samples[channel] = it; Song.loadSample(context, k, channel, it)
             }
             editing = null
@@ -74,8 +75,8 @@ fun EditPcm(k: Int, m: Machine) {
     val context = LocalContext.current
     var editing by remember { mutableStateOf<Pair<FloatArray, Int>?>(null) }
     val name = m.samples[0]
-    if (name.isEmpty()) return
-    OutlinedButton({
+    OutlinedButton({ editing = FloatArray(2) to 48000 }) { Text("Record") }
+    if (name.isNotEmpty()) OutlinedButton({
         editing = runCatching {
             if (name.endsWith(".wav")) readWav(File(context.filesDir, name).readBytes())
             else {
@@ -90,8 +91,8 @@ fun EditPcm(k: Int, m: Machine) {
         }.onFailure { toast(context, "That sample could not be opened") }.getOrNull()
     }) { Text(if (name.endsWith(".sf2")) "Edit a sample" else "Edit WAV") }
     editing?.let { (data, rate) ->
-        WaveEditor(data, rate, { result ->
-            saveWave(context, result, rate)?.let {
+        WaveEditor(data, rate, { result, newRate ->
+            saveWave(context, result, newRate)?.let {
                 History.mark(); m.samples[0] = it; m.samples[1] = "0"; Song.loadBank(context, k, m)
             }
             editing = null

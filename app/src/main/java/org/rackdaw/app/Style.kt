@@ -112,9 +112,9 @@ fun Dial(name: String, value: String, position: Float, accent: Color, modifier: 
 
 // Two octaves and a top C, with black keys laid over the white ones.
 @Composable
-fun Keyboard(slot: Int, low: Int, accent: Color) {
+fun Keyboard(slot: Int, low: Int, accent: Color, modifier: Modifier = Modifier) {
     val white = (0..24).map { low + it }.filter { it % 12 !in listOf(1, 3, 6, 8, 10) }
-    BoxWithConstraints(Modifier.fillMaxWidth().height(120.dp).border(2.dp, accent).padding(2.dp)) {
+    BoxWithConstraints(modifier.fillMaxWidth().height(76.dp).border(2.dp, accent).padding(2.dp)) {
         val w = maxWidth / white.size
         white.forEachIndexed { i, note -> PianoKey(slot, note, false, accent, Modifier.offset(x = w * i).width(w).fillMaxHeight()) }
         white.forEachIndexed { i, note ->

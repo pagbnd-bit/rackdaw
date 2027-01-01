@@ -2,6 +2,8 @@ package org.rackdaw.app
 
 import android.content.Context
 import androidx.compose.animation.*
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
@@ -116,7 +118,6 @@ fun RackScreen() {
 private fun Editor(k: Int, m: Machine, sound: Boolean, show: (Boolean) -> Unit, flip: (Int) -> Unit) {
     val context = LocalContext.current
     var fx by remember { mutableStateOf(false) }
-    var keys by remember { mutableStateOf(false) }
     var bar by remember { mutableIntStateOf(0) }
     val length = m.lengths[m.pattern]
     fun select(p: Int) { m.pattern = p.coerceIn(0, 63); bar = 0; NativeEngine.select(k, m.pattern) }
@@ -191,15 +192,13 @@ private fun Editor(k: Int, m: Machine, sound: Boolean, show: (Boolean) -> Unit, 
                     NeonText("${k + 1}. ${m.name.uppercase()}", accents(m.type).first, 20)
                     Spacer(Modifier.weight(1f))
                     PresetPicker(k, m, accents(m.type).first)
-                    PadButton("FX", fx, accents(m.type).first) { fx = !fx; keys = false }
-                    if (m.type != DRUMS) PadButton("KEYS", keys, accents(m.type).first) { keys = !keys; fx = false }
-                    PadButton("NOTES", false, accents(m.type).first) { show(false) }
+                    PadButton("FX", fx, accents(m.type).first) { fx = !fx }
+                                        PadButton("NOTES", false, accents(m.type).first) { show(false) }
                 }
             }
             if (fx) Effects(k, m)
             else if (sound && m.type == DRUMS) DrumSound(k, m)
-            else if (sound) Column(Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp)) { Sound(k, m, keys) }
+            else if (sound) Sound(k, m)
             else if (m.type != DRUMS) PianoRoll(k, m)
             else Steps(k, m, bar.coerceAtMost(length - 1))
         }
@@ -670,41 +669,103 @@ fun PresetPicker(k: Int, m: Machine, color: Color) {
         dismissButton = { TextButton({ naming = false }) { Text("Cancel") } })
 }
 
+// A panel just wide enough for its knobs.
 @Composable
-private fun BassPanels(k: Int, m: Machine) {
-    val (main, other) = accents(m.type)
-    val p = m.params
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Panel("WAVE", other, Modifier.weight(2f)) {
-            Screen(other) { x ->
-                val t = x * 3 % 1f
-                if (p[26] > .5f) { if (t < .5f) .9f else .1f } else .1f + .8f * t
+private fun KnobPanel(title: String, color: Color, k: Int, m: Machine, knobs: List<Pair<Int, String>>,
+                      minWidth: Int = 0, graph: (Float) -> Float, extra: @Composable () -> Unit = {}) {
+    Panel(title, color, Modifier.width(maxOf(knobs.size * 52 + 8, minWidth).dp)) {
+        Screen(color, graph)
+        Row { for ((i, name) in knobs) Knob(k, m, i, Modifier.width(52.dp), name) }
+        extra()
+    }
+}
+
+// Tap one of several options stored in a knob value.
+@Composable
+private fun Chips(k: Int, m: Machine, i: Int, names: List<String>, color: Color) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        names.forEachIndexed { n, name ->
+            Box(Modifier.clickable {
+                History.mark(); m.params[i] = n.toFloat(); NativeEngine.param(k, i, m.params[i])
+            }.padding(horizontal = 3.dp, vertical = 4.dp)) {
+                NeonText(name, if (m.params[i].toInt() == n) color else Color.Gray, 10)
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                listOf("SAW", "SQUARE").forEachIndexed { t, name ->
-                    Box(Modifier.clickable {
-                        History.mark(); m.params[26] = t.toFloat(); NativeEngine.param(k, 26, m.params[26])
-                    }.padding(12.dp)) { NeonText(name, if (p[26].toInt() == t) other else Color.Gray, 12) }
-                }
-            }
-        }
-        Panel("FILTER", main, Modifier.weight(3f)) {
-            Screen(main) { x ->
-                val r = 20f * 1000f.pow(x) / p[0]
-                val q = 2f - 1.9f * p[1]
-                .5f + .2f * log10(maxOf(.001f, 1f / sqrt((1f - r * r).pow(2) + (q * r).pow(2))))
-            }
-            Row {
-                Knob(k, m, 0, Modifier.weight(1f), "CUTOFF"); Knob(k, m, 1, Modifier.weight(1f), "RES")
-                Knob(k, m, 24, Modifier.weight(1f), "ENV MOD")
-            }
-        }
-        Panel("ENVELOPE", main, Modifier.weight(2f)) {
-            Screen(main) { x -> exp(-x * 2f / p[3]) }
-            Row { Knob(k, m, 3, Modifier.weight(1f), "DECAY"); Knob(k, m, 25, Modifier.weight(1f), "ACCENT") }
         }
     }
-    NeonText("Slide: stretch a note over the next one. Accent: Hard velocity.", other, 11)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Sound(k: Int, m: Machine) {
+    var octave by remember { mutableIntStateOf(3) }
+    val p = m.params
+    val (main, other) = accents(m.type)
+    fun saw(t: Float) = 2f * (t - floor(t)) - 1f
+    // Filter response from 20 Hz to 20 kHz.
+    fun response(x: Float, type: Int): Float {
+        val r = 20f * 1000f.pow(x) / p[0]
+        val q = 2f - 1.85f * p[1]
+        val top = when (type) { 1 -> r * r; 2 -> r; 3 -> abs(1f - r * r); else -> 1f }
+        return .5f + .2f * log10(maxOf(.001f, top / sqrt((1f - r * r).pow(2) + (q * r).pow(2))))
+    }
+    fun envelope(x: Float): Float {
+        val total = p[2] + p[3] + p[5] + .5f
+        val t = x * total
+        return when {
+            t < p[2] -> t / p[2]
+            t < p[2] + p[3] -> 1f - (1f - p[4]) * (t - p[2]) / p[3]
+            t < total - p[5] -> p[4]
+            else -> p[4] * (total - t) / p[5]
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            if (m.type == PCM) Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) { SoundPicker(k, m); EditPcm(k, m) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (m.type == BASS) {
+                    Panel("WAVE", other, Modifier.width(112.dp)) {
+                        Screen(other) { x ->
+                            val t = x * 3 % 1f
+                            if (p[26] > .5f) { if (t < .5f) .9f else .1f } else .1f + .8f * t
+                        }
+                        Chips(k, m, 26, listOf("SAW", "SQUARE"), other)
+                    }
+                    KnobPanel("FILTER", main, k, m, listOf(0 to "CUTOFF", 1 to "RES", 24 to "ENV MOD"),
+                        graph = { x -> response(x, 0) })
+                    KnobPanel("ENVELOPE", main, k, m, listOf(3 to "DECAY", 25 to "ACCENT"),
+                        graph = { x -> exp(-x * 2f / p[3]) })
+                } else {
+                    if (m.type == SYNTH) KnobPanel("OSC", other, k, m, listOf(6 to "MIX", 7 to "SEMI", 20 to "FM", 21 to "UNISON"),
+                        graph = { x ->
+                            val detune = 2f.pow(p[7] / 12f)
+                            val wobble = .3f * p[20] * sin(x * 2 * detune * 6.2831853f)
+                            .5f + .45f * (saw(x * 2 + wobble) + p[6] * saw(x * 2 * detune)) / (1f + p[6])
+                        })
+                    else KnobPanel("MOD", other, k, m, listOf(20 to "FM", 7 to "FM SEMI", 21 to "UNISON"),
+                        graph = { x -> .5f + .45f * p[20] * sin(x * 25f) })
+                    KnobPanel("FILTER", main, k, m, listOf(0 to "CUTOFF", 1 to "RES"), minWidth = 132,
+                        graph = { x -> response(x, p[23].toInt()) }) { Chips(k, m, 23, listOf("LP", "HP", "BP", "NOTCH"), main) }
+                    KnobPanel("ENVELOPE", main, k, m, listOf(2 to "ATK", 3 to "DEC", 4 to "SUS", 5 to "REL"),
+                        graph = { x -> envelope(x) })
+                    KnobPanel("LFO", other, k, m, listOf(8 to "RATE", 9 to "DEPTH"),
+                        graph = { x -> .5f + .45f * p[9] * sin(x * p[8] * 6.2831853f) })
+                }
+            }
+            if (m.type == BASS) NeonText("Slide: overlap the next note. Accent: Hard velocity.", other, 10)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Row {
+                    Box(Modifier.clickable { if (octave > 1) octave-- }.padding(8.dp)) { NeonText("<", main, 16) }
+                    Box(Modifier.padding(vertical = 8.dp)) { NeonText("C$octave", Color.White, 12) }
+                    Box(Modifier.clickable { if (octave < 6) octave++ }.padding(8.dp)) { NeonText(">", main, 16) }
+                }
+                Knob(k, m, 22, Modifier.width(60.dp), "BEND")
+            }
+            Keyboard(k, 12 * (octave + 1), main, Modifier.weight(1f))
+        }
+    }
 }
 
 @Composable
@@ -727,77 +788,6 @@ private fun MasterScreen() {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun Sound(k: Int, m: Machine, keys: Boolean) {
-    var octave by remember { mutableIntStateOf(3) }
-    val p = m.params
-    val (main, other) = accents(m.type)
-    if (m.type == PCM) Row { SoundPicker(k, m); EditPcm(k, m) }
-    if (m.type == BASS) BassPanels(k, m) else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (m.type == SYNTH) Panel("OSC", other, Modifier.weight(4f)) {
-            Screen(other) { x ->
-                fun saw(t: Float) = 2f * (t - floor(t)) - 1f
-                val detune = 2f.pow(p[7] / 12f)
-                val wobble = .3f * p[20] * sin(x * 2 * detune * 6.2831853f)
-                .5f + .45f * (saw(x * 2 + wobble) + p[6] * saw(x * 2 * detune)) / (1f + p[6])
-            }
-            Row { listOf(6 to "MIX", 7 to "SEMI", 20 to "FM", 21 to "UNISON").forEach { (i, n) -> Knob(k, m, i, Modifier.weight(1f), n) } }
-        }
-        if (m.type == PCM) Panel("MOD", other, Modifier.weight(3f)) {
-            Row { listOf(20 to "FM", 7 to "FM SEMI", 21 to "UNISON").forEach { (i, n) -> Knob(k, m, i, Modifier.weight(1f), n) } }
-        }
-        Panel("FILTER", main, Modifier.weight(2f)) {
-            // Filter response from 20 Hz to 20 kHz.
-            Screen(main) { x ->
-                val r = 20f * 1000f.pow(x) / p[0]
-                val q = 2f - 1.85f * p[1]
-                val top = when (p[23].toInt()) { 1 -> r * r; 2 -> r; 3 -> abs(1f - r * r); else -> 1f }
-                val gain = maxOf(.001f, top / sqrt((1f - r * r).pow(2) + (q * r).pow(2)))
-                .5f + .2f * log10(gain)
-            }
-            Row { Knob(k, m, 0, Modifier.weight(1f), "CUTOFF"); Knob(k, m, 1, Modifier.weight(1f), "RES") }
-            Row(horizontalArrangement = Arrangement.SpaceEvenly, modifier = Modifier.fillMaxWidth()) {
-                listOf("LP", "HP", "BP", "NOTCH").forEachIndexed { t, name ->
-                    Box(Modifier.clickable {
-                        History.mark(); m.params[23] = t.toFloat(); NativeEngine.param(k, 23, m.params[23])
-                    }.padding(horizontal = 4.dp, vertical = 8.dp)) {
-                        NeonText(name, if (p[23].toInt() == t) main else Color.Gray, 11)
-                    }
-                }
-            }
-        }
-    }
-    if (m.type != BASS && !keys) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Panel("ENVELOPE", main, Modifier.weight(4f)) {
-            Screen(main) { x ->
-                val total = p[2] + p[3] + p[5] + .5f
-                val t = x * total
-                when {
-                    t < p[2] -> t / p[2]
-                    t < p[2] + p[3] -> 1f - (1f - p[4]) * (t - p[2]) / p[3]
-                    t < total - p[5] -> p[4]
-                    else -> p[4] * (total - t) / p[5]
-                }
-            }
-            Row { listOf(2 to "ATK", 3 to "DEC", 4 to "SUS", 5 to "REL").forEach { (i, n) -> Knob(k, m, i, Modifier.weight(1f), n) } }
-        }
-        Panel("LFO", other, Modifier.weight(2f)) {
-            Screen(other) { x -> .5f + .45f * p[9] * sin(x * p[8] * 6.2831853f) }
-            Row { Knob(k, m, 8, Modifier.weight(1f), "RATE"); Knob(k, m, 9, Modifier.weight(1f), "DEPTH") }
-        }
-    }
-    if (keys) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Choice("Octave down", false) { if (octave > 1) octave-- }
-        NeonText("C$octave", main, 14)
-        Choice("Octave up", false) { if (octave < 6) octave++ }
-        Spacer(Modifier.width(24.dp))
-        Knob(k, m, 22, Modifier.width(80.dp), "BEND")
-    }
-    Keyboard(k, 12 * (octave + 1), main)
     }
 }
 

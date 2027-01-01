@@ -1,5 +1,17 @@
 package org.rackdaw.app
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.pm.PackageManager
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -32,9 +44,14 @@ fun wavBytes(data: FloatArray, rate: Int): ByteArray {
 // Edits a copy in memory. Nothing changes until "Use".
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WaveEditor(source: FloatArray, rate: Int, use: (FloatArray) -> Unit, close: () -> Unit) {
+fun WaveEditor(source: FloatArray, sourceRate: Int, use: (FloatArray, Int) -> Unit, close: () -> Unit) {
+    var rate by remember { mutableIntStateOf(sourceRate) }
+    var recording by remember { mutableStateOf(false) }
+    val stopFlag = remember { AtomicBoolean(false) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var data by remember { mutableStateOf(source) }
-    val past = remember { mutableStateListOf<FloatArray>() }
+    val past = remember { mutableStateListOf<Pair<FloatArray, Int>>() }
     var start by remember { mutableFloatStateOf(0f) }
     var end by remember { mutableFloatStateOf(1f) }
     var effect by remember { mutableIntStateOf(1) }
@@ -42,12 +59,12 @@ fun WaveEditor(source: FloatArray, rate: Int, use: (FloatArray) -> Unit, close: 
     var b by remember { mutableFloatStateOf(.5f) }
     var player by remember { mutableStateOf<AudioTrack?>(null) }
     fun stop() { player?.release(); player = null }
-    DisposableEffect(Unit) { onDispose { player?.release() } }
-    fun change(next: FloatArray) {
+    DisposableEffect(Unit) { onDispose { stopFlag.set(true); player?.release() } }
+    fun change(next: FloatArray, nextRate: Int = rate) {
         if (next.size < 2 || next.size > 4_000_000) return
         stop()
-        past.add(data); if (past.size > 8) past.removeAt(0)
-        data = next
+        past.add(data to rate); if (past.size > 8) past.removeAt(0)
+        data = next; rate = nextRate
     }
     fun selection() = data.copyOfRange((start * data.size).toInt(), (end * data.size).toInt().coerceAtLeast((start * data.size).toInt()))
     fun play() {
@@ -65,10 +82,35 @@ fun WaveEditor(source: FloatArray, rate: Int, use: (FloatArray) -> Unit, close: 
             player = track
         }
     }
+    fun record() {
+        stop()
+        stopFlag.set(false)
+        recording = true
+        scope.launch {
+            val take = withContext(Dispatchers.IO) { recordMic(stopFlag) }
+            recording = false
+            if (take == null) toast(context, "The microphone could not be used")
+            else { change(take, MIC_RATE); start = 0f; end = 1f }
+        }
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) record() else toast(context, "Microphone permission is needed to record")
+    }
     Dialog(close, DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.padding(12.dp).verticalScroll(rememberScrollState())) {
-                NeonText("WAV EDITOR  %.2f s".format(data.size / rate.toFloat()), Cyan, 16)
+            Column(Modifier.safeDrawingPadding().padding(12.dp).verticalScroll(rememberScrollState())) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    NeonText("WAV EDITOR  %.2f s".format(data.size / rate.toFloat()), Cyan, 16)
+                    Spacer(Modifier.weight(1f))
+                    PadButton(if (recording) "STOP" else "RECORD", recording, Color(0xFFFF3B3B)) {
+                        if (recording) stopFlag.set(true)
+                        else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                            PackageManager.PERMISSION_GRANTED) record()
+                        else permission.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                    TextButton({ stop(); close() }) { Text("Cancel") }
+                    Button({ stop(); use(data, rate) }, enabled = !recording && data.size > 2) { Text("Save") }
+                }
                 Canvas(Modifier.fillMaxWidth().height(110.dp).background(Color.Black)) {
                     val columns = size.width.toInt().coerceAtLeast(1)
                     for (x in 0 until columns) {
@@ -97,7 +139,7 @@ fun WaveEditor(source: FloatArray, rate: Int, use: (FloatArray) -> Unit, close: 
                         val out = data.size / 10f
                         change(FloatArray(data.size) { data[it] * minOf(1f, it / fadeIn, (data.size - 1 - it) / out) })
                     }
-                    PadButton("UNDO", false, Cyan) { past.removeLastOrNull()?.let { stop(); data = it } }
+                    PadButton("UNDO", false, Cyan) { past.removeLastOrNull()?.let { stop(); data = it.first; rate = it.second } }
                 }
                 Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                     listOf("Delay", "Reverb", "Drive", "Filter", "Compressor", "Chorus").forEachIndexed { i, name ->
@@ -108,11 +150,32 @@ fun WaveEditor(source: FloatArray, rate: Int, use: (FloatArray) -> Unit, close: 
                     Dial("A", "%.2f".format(a), a, Pink, Modifier.width(64.dp), { a = it }, {}, true)
                     Dial("B", "%.2f".format(b), b, Pink, Modifier.width(64.dp), { b = it }, {}, true)
                     PadButton("APPLY", false, Pink) { change(NativeEngine.process(data, rate, effect, a, b)) }
-                    Spacer(Modifier.weight(1f))
-                    TextButton({ stop(); close() }) { Text("Cancel") }
-                    Button({ stop(); use(data) }) { Text("Use") }
                 }
             }
         }
     }
 }
+
+private const val MIC_RATE = 48000
+
+// Mono, up to 30 seconds, until stop is set. Permission is checked by the caller.
+@SuppressLint("MissingPermission")
+private fun recordMic(stop: AtomicBoolean): FloatArray? = runCatching {
+    val min = AudioRecord.getMinBufferSize(MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+    val mic = AudioRecord(MediaRecorder.AudioSource.MIC, MIC_RATE, AudioFormat.CHANNEL_IN_MONO,
+        AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 8192))
+    try {
+        check(mic.state == AudioRecord.STATE_INITIALIZED)
+        val out = FloatArray(MIC_RATE * 30)
+        val chunk = ShortArray(1024)
+        var size = 0
+        mic.startRecording()
+        while (!stop.get() && size < out.size) {
+            val n = mic.read(chunk, 0, minOf(chunk.size, out.size - size))
+            if (n <= 0) break
+            for (i in 0 until n) out[size++] = chunk[i] / 32768f
+        }
+        mic.stop()
+        out.copyOf(size)
+    } finally { mic.release() }
+}.getOrNull()
