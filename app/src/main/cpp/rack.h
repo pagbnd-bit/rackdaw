@@ -20,7 +20,7 @@ public:
     static constexpr int kSongAt = 8192, kPoints = kSongAt + kBars * kSteps;
     struct Slot {
         // NaN means no automation point (lanes) or "follow the knob" (held).
-        std::atomic<float> lanes[PARAM_COUNT * kPoints], held[PARAM_COUNT];
+        std::atomic<float> lanes[LANES * kPoints], held[PARAM_COUNT];
         std::atomic<int> type{EMPTY}, selected{0}, cells[kCells], lengths[kPatterns], song[kBars];  // song: pattern * 8 + bar, or -1
         std::atomic<float> params[PARAM_COUNT];
         Synth synth; Drums drums; Effect fx[2];
@@ -39,7 +39,7 @@ public:
             for (auto& n : s.lengths) n.store(1);
             for (auto& v : s.lanes) v.store(NAN);
             for (auto& v : s.held) v.store(NAN);
-            for (int i = 0; i < PARAM_COUNT; ++i) s.params[i].store(kDefaults[i]);
+            for (int i = 0; i < PARAM_COUNT; ++i) s.params[i].store(kDefault(i));
         }
     }
     void prepare(float sr) {
@@ -80,7 +80,7 @@ public:
             for (int i = 0; i < kCells; ++i) b.cells[i].store(a.cells[i].load());
             for (int i = 0; i < kBars; ++i) b.song[i].store(a.song[i].load());
             for (int i = 0; i < PARAM_COUNT; ++i) b.params[i].store(a.params[i].load());
-            for (int i = 0; i < PARAM_COUNT * kPoints; ++i) b.lanes[i].store(a.lanes[i].load());
+            for (int i = 0; i < LANES * kPoints; ++i) b.lanes[i].store(a.lanes[i].load());
             for (int c = 0; c < 8; ++c) b.drums.sample[c] = a.drums.sample[c];
         }
         return r;
@@ -112,7 +112,7 @@ private:
     }
     // A point holds until the next one. Song points override pattern points.
     static void follow(Slot& s, int at) {
-        for (int i = 0; i < PARAM_COUNT; ++i) {
+        for (int i = 0; i < LANES; ++i) {
             const float v = s.lanes[i * kPoints + at].load();
             if (!std::isnan(v)) s.held[i].store(v);
         }
@@ -131,7 +131,7 @@ private:
             for (int i = 0; i < PARAM_COUNT; ++i) { const float v = s.held[i].load(); p[i] = std::isnan(v) ? s.params[i].load() : v; }
             s.synth.sampled = type == PCM; s.synth.bass = type == BASS;
             if (type != DRUMS) s.synth.render(mono, n, p);
-            else s.drums.add(mono, n, sr_);
+            else s.drums.add(mono, n, sr_, p + DRUM_VOL);
             for (int f = 0; f < 2; ++f) {
                 const float* c = p + (f == 0 ? FX1 : FX2);
                 s.fx[f].process(mono, n, sr_, static_cast<int>(c[0]), c[1], c[2]);

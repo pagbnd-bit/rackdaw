@@ -66,7 +66,7 @@ fun RackScreen() {
             direction = by
             val pages = Song.machines.indices.flatMap { k ->
                 val m = Song.machines[k]
-                when { m == null -> emptyList(); m.type == DRUMS -> listOf(k to false); else -> listOf(k to true, k to false) }
+                when { m == null -> emptyList(); else -> listOf(k to true, k to false) }
             }
             if (pages.isEmpty()) return
             val now = pages.indexOf(slot to sound).coerceAtLeast(0)
@@ -96,14 +96,14 @@ fun RackScreen() {
         when (view) {
             0 -> Machines {
                 slot = it; view = 1
-                sound = Song.machines[it]?.let { m -> m.type != DRUMS } == true
+                sound = true
             }
             1 -> AnimatedContent(slot to sound, Modifier.fillMaxSize(), {
                 slideInVertically { it * direction } togetherWith slideOutVertically { -it * direction }
             }, label = "page") { (page, showSound) ->
                 val m = Song.machines[page]
                 if (m == null) Text("Pick a machine in the Rack.")
-                else key(page, m) { Editor(page, m, showSound && m.type != DRUMS, { v -> sound = v }, ::flip) }
+                else Column { key(page, m) { Editor(page, m, showSound, { v -> sound = v }, ::flip) } }
             }
             2 -> Timeline()
             3 -> Mixer()
@@ -165,7 +165,7 @@ private fun Editor(k: Int, m: Machine, sound: Boolean, show: (Boolean) -> Unit, 
     if (!sound) Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
         NeonText("${k + 1}. ${m.name}  ", accents(m.type).first)
         if (m.type == DRUMS) Choice("FX", fx) { fx = !fx }
-        else Choice("SOUND", false) { show(true) }
+        Choice("SOUND", false) { fx = false; show(true) }
         Choice("<", false) { select(m.pattern - 1) }
         Text("Pattern ${m.pattern + 1}")
         Choice(">", false) { select(m.pattern + 1) }
@@ -192,11 +192,12 @@ private fun Editor(k: Int, m: Machine, sound: Boolean, show: (Boolean) -> Unit, 
                     Spacer(Modifier.weight(1f))
                     PresetPicker(k, m, accents(m.type).first)
                     PadButton("FX", fx, accents(m.type).first) { fx = !fx; keys = false }
-                    PadButton("KEYS", keys, accents(m.type).first) { keys = !keys; fx = false }
+                    if (m.type != DRUMS) PadButton("KEYS", keys, accents(m.type).first) { keys = !keys; fx = false }
                     PadButton("NOTES", false, accents(m.type).first) { show(false) }
                 }
             }
             if (fx) Effects(k, m)
+            else if (sound && m.type == DRUMS) DrumSound(k, m)
             else if (sound) Column(Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) { Sound(k, m, keys) }
             else if (m.type != DRUMS) PianoRoll(k, m)
@@ -550,7 +551,7 @@ private fun PianoRoll(k: Int, m: Machine) {
 }
 
 @Composable
-private fun Knob(k: Int, m: Machine, i: Int, modifier: Modifier, name: String = Controls[i].name) {
+fun Knob(k: Int, m: Machine, i: Int, modifier: Modifier, name: String = Controls[i].name) {
     val c = Controls[i]
     var dragging by remember { mutableStateOf(false) }
     fun record() {
@@ -558,6 +559,7 @@ private fun Knob(k: Int, m: Machine, i: Int, modifier: Modifier, name: String = 
         if (!Song.recording || pos < 0) return
         val at = if (Song.songMode) SONG_AT + pos
             else (m.pattern * 8 + pos / 16 % m.lengths[m.pattern]) * 16 + pos % 16
+        if (i >= 27) return  // drum channel knobs are not automated
         val key = i * POINTS + at
         m.auto[key] = m.params[i]
         NativeEngine.automate(k, key, m.params[i])
@@ -639,21 +641,33 @@ private fun SoundPicker(k: Int, m: Machine) {
 }
 
 @Composable
-private fun PresetPicker(k: Int, m: Machine, color: Color) {
+fun PresetPicker(k: Int, m: Machine, color: Color) {
+    val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { UserPresets.load(context) }
     Box {
         OutlinedButton({ open = true }) { NeonText("PRESETS", color, 12) }
         DropdownMenu(open, { open = false }) {
-            for (preset in presetsFor(m.type)) DropdownMenuItem({ Text(preset.name) }, {
-                open = false
-                History.mark()
-                for (i in SoundKnobs) {
-                    m.params[i] = preset.values[i] ?: Controls[i].default
-                    NativeEngine.param(k, i, m.params[i])
-                }
-            })
+            DropdownMenuItem({ Text("Save current sound…") }, { open = false; naming = true })
+            for (saved in UserPresets.all.filter { it.type == m.type })
+                DropdownMenuItem({ Text("★ ${saved.preset.name}") }, { open = false; UserPresets.apply(k, m, saved.preset) },
+                    trailingIcon = { TextButton({ UserPresets.delete(context, saved) }) { Text("Delete") } })
+            val builtIn = if (m.type == DRUMS) listOf(Preset("Reset knobs", emptyMap())) else presetsFor(m.type)
+            for (preset in builtIn) DropdownMenuItem({ Text(preset.name) }, { open = false; UserPresets.apply(k, m, preset) })
         }
     }
+    if (naming) AlertDialog(
+        onDismissRequest = { naming = false },
+        title = { Text("Preset name") },
+        text = { OutlinedTextField(name, { name = it.take(30) }, singleLine = true) },
+        confirmButton = {
+            TextButton({
+                if (name.isNotBlank()) { UserPresets.save(context, m, name.trim()); naming = false; toast(context, "Preset saved") }
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton({ naming = false }) { Text("Cancel") } })
 }
 
 @Composable
@@ -721,7 +735,7 @@ private fun Sound(k: Int, m: Machine, keys: Boolean) {
     var octave by remember { mutableIntStateOf(3) }
     val p = m.params
     val (main, other) = accents(m.type)
-    if (m.type == PCM) SoundPicker(k, m)
+    if (m.type == PCM) Row { SoundPicker(k, m); EditPcm(k, m) }
     if (m.type == BASS) BassPanels(k, m) else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (m.type == SYNTH) Panel("OSC", other, Modifier.weight(4f)) {
             Screen(other) { x ->

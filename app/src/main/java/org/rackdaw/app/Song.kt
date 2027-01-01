@@ -40,7 +40,8 @@ val Controls = listOf(
     Control("FM", 0f, 1f, 0f), Control("Unison", 0f, 1f, 0f),
     Control("Bend", -12f, 12f, 0f), Control("Filter type", 0f, 3f, 0f),
     Control("Env mod", 0f, 1f, .5f), Control("Accent", 0f, 1f, .5f), Control("Wave", 0f, 1f, 0f),
-)
+) + List(8) { Control("Volume", 0f, 1.5f, 1f) } + List(8) { Control("Tune", -12f, 12f, 0f) } +
+    List(8) { Control("Decay", 0f, 1f, 1f) }
 
 class Machine(val type: Int) {
     val cells = mutableStateMapOf<Int, Int>()  // only filled cells; index = step * 6 + note
@@ -240,7 +241,7 @@ object Project {
                     for (i in 0 until points.length() / 2) {
                         val key = points.getInt(2 * i)
                         val knob = key / POINTS
-                        if (key >= 0 && knob < Controls.size) m.auto[key] =
+                        if (key >= 0 && knob < 27) m.auto[key] =
                             points.getDouble(2 * i + 1).toFloat().coerceIn(Controls[knob].min, Controls[knob].max)
                     }
                 }

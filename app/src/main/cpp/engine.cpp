@@ -35,6 +35,10 @@ public:
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream*, void* data, int32_t frames) override {
         NoteEvent e;
         while (queue_.pop(e)) {
+            if (rack.slots[e.slot].type.load() == Rack::DRUMS) {  // audition a channel
+                if (e.on) rack.slots[e.slot].drums.trigger(1 << e.note);
+                continue;
+            }
             auto& synth = rack.slots[e.slot].synth;
             synth.sampled = rack.slots[e.slot].type.load() == Rack::PCM;
             synth.bass = rack.slots[e.slot].type.load() == Rack::BASS;
@@ -91,7 +95,7 @@ JNI(void, clear)(JNIEnv*, jobject, jint k) { for (auto& c : slot(k).cells) c.sto
 JNI(void, length)(JNIEnv*, jobject, jint k, jint p, jint bars) { slot(k).lengths[p].store(bars); }
 JNI(void, select)(JNIEnv*, jobject, jint k, jint p) { slot(k).selected.store(p); }
 JNI(void, param)(JNIEnv*, jobject, jint k, jint i, jfloat v) { slot(k).params[i].store(v); slot(k).held[i].store(NAN); }
-JNI(void, automate)(JNIEnv*, jobject, jint k, jint i, jfloat v) { slot(k).lanes[i].store(v); }
+JNI(void, automate)(JNIEnv*, jobject, jint k, jint i, jfloat v) { if (i >= 0 && i < LANES * Rack::kPoints) slot(k).lanes[i].store(v); }
 JNI(void, master)(JNIEnv*, jobject, jint i, jfloat v) { engine.rack.master[i].store(v); }
 JNI(void, tempo)(JNIEnv*, jobject, jfloat bpm) { engine.rack.tempo.store(bpm); }
 JNI(void, playing)(JNIEnv*, jobject, jboolean on) { engine.rack.playing.store(on); }
@@ -127,4 +131,17 @@ JNI(void, bank)(JNIEnv* env, jobject, jint k, jfloatArray data, jfloatArray zone
                             int(v[7]), int(v[8]), int(v[9]), int(v[10]), v[11], v[12] > .5f});
     }
     engine.bank(k, b);
+}
+// Runs one effect over a whole sample, for the WAV editor. Echoes get a one second tail.
+JNI(jfloatArray, process)(JNIEnv* env, jobject, jfloatArray in, jint rate, jint type, jfloat a, jfloat b) {
+    const int length = env->GetArrayLength(in);
+    const int total = length + (type == Effect::DELAY || type == Effect::REVERB ? rate : 0);
+    std::vector<float> data(total);
+    env->GetFloatArrayRegion(in, 0, length, data.data());
+    Effect effect;
+    for (int at = 0; at < total; at += 256)
+        effect.process(data.data() + at, std::min(256, total - at), static_cast<float>(rate), type, a, b);
+    jfloatArray out = env->NewFloatArray(total);
+    if (out) env->SetFloatArrayRegion(out, 0, total, data.data());
+    return out;
 }

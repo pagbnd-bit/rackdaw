@@ -39,15 +39,21 @@ public:
     Drums() { for (int c = 0; c < 8; ++c) { sample[c] = builtIn(c); pos_[c] = -1; } }
     void reset() { for (auto& p : pos_) p = -1; }
     void trigger(int mask) { for (int c = 0; c < 8; ++c) if (mask & (1 << c)) pos_[c] = 0; }
-    void add(float* out, int frames, float sr) {
+    // p: eight volumes, then eight tunings in semitones, then eight decays (1 = whole sample).
+    void add(float* out, int frames, float sr, const float* p = nullptr) {
         for (int c = 0; c < 8; ++c) {
             if (pos_[c] < 0) continue;
             const auto& d = sample[c]->data;
-            const double step = sample[c]->rate / sr;
+            const double step = sample[c]->rate / sr * (p ? std::pow(2.0, p[8 + c] / 12.0) : 1.0);
+            const float volume = p ? p[c] : 1.f, decay = p ? p[16 + c] : 1.f;
+            const float seconds = .01f + decay * decay;  // time to fall to about a third
+            const float fall = decay < 1 ? std::exp(-1.f / (seconds * sr)) : 1.f;
+            float gain = volume * (decay < 1 ? std::exp(static_cast<float>(-pos_[c] / sample[c]->rate) / seconds) : 1.f);
             for (int i = 0; i < frames; ++i, pos_[c] += step) {
                 const size_t n = static_cast<size_t>(pos_[c]);
                 if (n + 1 >= d.size()) { pos_[c] = -1; break; }
-                out[i] += d[n] + static_cast<float>(pos_[c] - n) * (d[n + 1] - d[n]);
+                out[i] += gain * (d[n] + static_cast<float>(pos_[c] - n) * (d[n + 1] - d[n]));
+                gain *= fall;
             }
         }
     }

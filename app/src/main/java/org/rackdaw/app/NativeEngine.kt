@@ -15,6 +15,7 @@ object NativeEngine {
     external fun automate(slot: Int, key: Int, value: Float)
     external fun bank(slot: Int, data: FloatArray?, zones: FloatArray?)
     external fun master(index: Int, value: Float)
+    external fun process(data: FloatArray, rate: Int, type: Int, a: Float, b: Float): FloatArray
     external fun tempo(bpm: Float)
     external fun playing(on: Boolean)
     external fun songMode(on: Boolean)
