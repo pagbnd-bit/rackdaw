@@ -111,38 +111,6 @@ fun Dial(name: String, value: String, position: Float, accent: Color, modifier: 
     }
 }
 
-// Two octaves and a top C, with black keys laid over the white ones.
-@Composable
-fun Keyboard(slot: Int, low: Int, accent: Color, modifier: Modifier = Modifier) {
-    val white = (0..24).map { low + it }.filter { it % 12 !in listOf(1, 3, 6, 8, 10) }
-    BoxWithConstraints(modifier.fillMaxWidth().height(76.dp).border(2.dp, accent).padding(2.dp)) {
-        val w = maxWidth / white.size
-        white.forEachIndexed { i, note -> PianoKey(slot, note, false, accent, Modifier.offset(x = w * i).width(w).fillMaxHeight()) }
-        white.forEachIndexed { i, note ->
-            if (note % 12 in listOf(0, 2, 5, 7, 9) && note < low + 24) PianoKey(slot, note + 1, true, accent,
-                Modifier.offset(x = w * (i + 1) - w * .32f).width(w * .64f).fillMaxHeight(.6f))
-        }
-    }
-}
-
-@Composable
-private fun PianoKey(slot: Int, note: Int, black: Boolean, accent: Color, modifier: Modifier) {
-    var down by remember { mutableStateOf(false) }
-    val colors = if (down) listOf(accent, Color.White)
-        else if (black) listOf(Color(0xFF05030F), Color(0xFF2B2158))
-        else listOf(Color(0xFFCFC8F5), Color.White)
-    val shape = RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp)
-    Box(modifier.padding(horizontal = 1.dp).background(Brush.verticalGradient(colors), shape)
-        .pointerInput(slot, note) {
-            awaitEachGesture {
-                awaitFirstDown()
-                down = true
-                Live.press(slot, note)
-                try { waitForUpOrCancellation() } finally { down = false; Live.release(slot, note) }
-            }
-        })
-}
-
 // A chunky hardware button with a light strip. res/drawable/button_up and button_down replace the face.
 @Composable
 fun PadButton(label: String, lit: Boolean, color: Color, click: () -> Unit) {

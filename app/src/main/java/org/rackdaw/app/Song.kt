@@ -70,6 +70,10 @@ object Song {
     val master = mutableStateListOf<Float>().apply { addAll(MasterControls.map { it.default }) }
     var noteClip by mutableStateOf(emptyList<Triple<Int, Int, Int>>())
     var chord by mutableIntStateOf(0)  // index into ChordShapes
+    var playKey by mutableIntStateOf(0)
+    var playScale by mutableIntStateOf(0)
+    val customNotes = mutableStateListOf(0, 2, 4, 5, 7, 9, 11)
+    val chordChoice = mutableStateMapOf<String, String>()  // play screen button -> chosen chord
     var swing by mutableFloatStateOf(0f)
     var ghost by mutableStateOf(false)
     var focus = 0  // machine that MIDI plays

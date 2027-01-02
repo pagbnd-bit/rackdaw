@@ -97,6 +97,11 @@ fun RackScreen() {
                 }, Modifier.weight(1f), valueRange = 60f..200f, onValueChangeFinished = { dragging = false })
                 FileMenu()
             } else Spacer(Modifier.weight(1f))
+            // A forgotten solo silences everything else, so show it and let one tap clear it.
+            if (view != 0 && Song.machines.any { it != null && it.params[13] > .5f }) PadButton("SOLO ✕", true, Color.Yellow) {
+                History.mark()
+                Song.machines.forEachIndexed { i, m -> if (m != null) { m.params[13] = 0f; NativeEngine.param(i, 13, 0f) } }
+            }
             PadButton("UNDO", false, Cyan) { History.undo(context) }
         }
         when (view) {
@@ -122,6 +127,8 @@ fun RackScreen() {
 private fun Editor(k: Int, m: Machine, sound: Boolean, show: (Boolean) -> Unit, flip: (Int) -> Unit) {
     val context = LocalContext.current
     var fx by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(false) }
+    if (expanded) PlayScreen(k, m) { expanded = false }
     var bar by remember { mutableIntStateOf(0) }
     val length = m.lengths[m.pattern]
     fun select(p: Int) { m.pattern = p.coerceIn(0, 63); bar = 0; NativeEngine.select(k, m.pattern) }
@@ -198,7 +205,8 @@ private fun Editor(k: Int, m: Machine, sound: Boolean, show: (Boolean) -> Unit, 
                     Spacer(Modifier.weight(1f))
                     PresetPicker(k, m, accents(m.type).first)
                     PadButton("FX", fx, accents(m.type).first) { fx = !fx }
-                                        PadButton("NOTES", false, accents(m.type).first) { show(false) }
+                                        if (m.type != DRUMS) PadButton("KEYS ⤢", false, accents(m.type).first) { expanded = true }
+                    PadButton("NOTES", false, accents(m.type).first) { show(false) }
                 }
             }
             if (fx) Effects(k, m)
@@ -820,7 +828,7 @@ private fun Sound(k: Int, m: Machine) {
                 }
                 Knob(k, m, 22, Modifier.width(60.dp), "BEND")
             }
-            Keyboard(k, 12 * (octave + 1), main, Modifier.weight(1f))
+            Keyboard(k, 12 * (octave + 1), main, Modifier.weight(1f).height(76.dp))
         }
     }
 }
