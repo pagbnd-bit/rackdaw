@@ -21,6 +21,8 @@ const val DRUMS = 2
 const val PCM = 3
 const val BASS = 4
 const val STRINGS = 5
+const val AUDIO = 6
+const val WAVE = 7
 val MasterControls = listOf(
     Control("Low", -12f, 12f, 0f), Control("Mid", -12f, 12f, 0f), Control("High", -12f, 12f, 0f),
     Control("Compress", 0f, 1f, 0f), Control("Reverb", 0f, 1f, 0f), Control("Volume", 0f, 1.5f, 1f),
@@ -42,7 +44,12 @@ val Controls = listOf(
     Control("Bend", -12f, 12f, 0f), Control("Filter type", 0f, 3f, 0f),
     Control("Env mod", 0f, 1f, .5f), Control("Accent", 0f, 1f, .5f), Control("Wave", 0f, 1f, 0f),
 ) + List(8) { Control("Volume", 0f, 1.5f, 1f) } + List(8) { Control("Tune", -12f, 12f, 0f) } +
-    List(8) { Control("Decay", 0f, 1f, 1f) }
+    List(8) { Control("Decay", 0f, 1f, 1f) } + listOf(Control("Wave A", 0f, 1f, .66f),
+    Control("Wave B", 0f, 1f, 1f), Control("LFO to wave", 0f, 1f, 0f), Control("Sub", 0f, 1f, 0f),
+    Control("Env attack", .005f, 2f, .005f), Control("Env decay", .01f, 3f, .4f), Control("Env sustain", 0f, 1f, 0f),
+    Control("Env release", .01f, 3f, .3f), Control("Env amount", -1f, 1f, 0f)) +
+    List(12) { i -> if (i % 3 == 2) Control("Amount", -1f, 1f, 0f) else Control("Route", 0f, 5f, 0f) } +
+    listOf(Control("Reverb send", 0f, 1f, 0f), Control("Duck", 0f, 1f, 0f))
 
 class Machine(val type: Int) {
     val cells = mutableStateMapOf<Int, Int>()  // only filled cells; index = step * 6 + note
@@ -52,7 +59,7 @@ class Machine(val type: Int) {
     val samples = mutableStateListOf<String>().apply { repeat(8) { add("") } }  // file names
     val auto = mutableStateMapOf<Int, Float>()  // key = knob * POINTS + position
     var pattern by mutableIntStateOf(0)
-    val name get() = when (type) { SYNTH -> "SubSynth"; PCM -> "PCMSynth"; BASS -> "BassLine"; STRINGS -> "StringSynth"; else -> "Drums" }
+    val name get() = when (type) { SYNTH -> "SubSynth"; PCM -> "PCMSynth"; BASS -> "BassLine"; STRINGS -> "StringSynth"; AUDIO -> "AudioTrack"; WAVE -> "WaveSynth"; else -> "Drums" }
 }
 
 const val POINTS = 9216  // automation positions per knob, as in rack.h
@@ -60,7 +67,9 @@ const val SONG_AT = 8192
 
 class Clip(val type: Int, val length: Int, val cells: Map<Int, Int>, val auto: Map<Int, Float>)
 
-fun noteCell(note: Int, length: Int, velocity: Int) = note or (length shl 8) or (velocity shl 16)
+// offset: hundredths of a step after the grid line
+fun noteCell(note: Int, length: Int, velocity: Int, offset: Int = 0) =
+    note or (length shl 8) or (velocity shl 16) or (offset shl 24)
 
 object Song {
     val machines = mutableStateListOf<Machine?>().apply { repeat(14) { add(null) } }
@@ -74,6 +83,19 @@ object Song {
     var playScale by mutableIntStateOf(0)
     val customNotes = mutableStateListOf(0, 2, 4, 5, 7, 9, 11)
     val chordChoice = mutableStateMapOf<String, String>()  // play screen button -> chosen chord
+    var collapsed by mutableStateOf(false)
+    var quantize by mutableStateOf(true)  // snap recorded notes to the grid
+    var free by mutableStateOf(false)  // drag notes between grid lines
+    var startBar by mutableIntStateOf(0)  // first selected bar on SEQ; playback starts there
+    var endBar by mutableIntStateOf(0)
+    var loop by mutableStateOf(false)
+    var metronome by mutableStateOf(false)
+    var countIn by mutableStateOf(false)
+    fun region() = NativeEngine.region(startBar, endBar, loop)
+    fun select(from: Int, to: Int) { startBar = from; endBar = to; region() }
+    var barClip = emptyList<Triple<Int, Int, Int>>()  // machine slot, bar within the copy, value
+    var barClipLength by mutableIntStateOf(0)
+    var name by mutableStateOf("song")
     var swing by mutableFloatStateOf(0f)
     var ghost by mutableStateOf(false)
     var focus = 0  // machine that MIDI plays
@@ -86,8 +108,8 @@ object Song {
         NativeEngine.type(k, 0)
         NativeEngine.clear(k)
         machines[k] = m
-        for (c in 0 until 8) loadSample(context, k, c, if (m?.type == DRUMS) m.samples[c] else "")
-        if (m?.type == PCM) loadBank(context, k, m) else NativeEngine.bank(k, null, null)
+        for (c in 0 until 8) loadSample(context, k, c, if (m?.type == DRUMS || m?.type == AUDIO) m.samples[c] else "")
+        if (m?.type == PCM || m?.type == WAVE) loadBank(context, k, m) else NativeEngine.bank(k, null, null)
         if (m == null) return
         m.cells.forEach { (i, v) -> NativeEngine.cell(k, i, v) }
         m.song.forEachIndexed { i, v -> NativeEngine.arrange(k, i, v) }
@@ -116,7 +138,12 @@ object Song {
     fun loadBank(context: Context, k: Int, m: Machine) {
         val name = m.samples[0]
         val bank = if (name.isEmpty()) null else runCatching {
-            if (name.endsWith(".sf2")) soundFont(context, name).load(m.samples[1].toIntOrNull() ?: 0)
+            if (m.type == WAVE) {  // a wavetable: up to 64 frames of 2048; a shorter file is one cycle
+                val d = readWav(File(context.filesDir, name).readBytes()).first
+                val table = if (d.size >= 2048) d.copyOf(minOf(64, d.size / 2048) * 2048)
+                    else FloatArray(2048) { d[it * d.size / 2048] }
+                BankData(table, FloatArray(0))
+            } else if (name.endsWith(".sf2")) soundFont(context, name).load(m.samples[1].toIntOrNull() ?: 0)
             else readWav(File(context.filesDir, name).readBytes()).let { (d, rate) ->
                 BankData(d, floatArrayOf(0f, 127f, 0f, 127f, 60f, 0f, 1f, 0f, d.size.toFloat(), 0f, 0f, rate.toFloat(), 0f))
             }
@@ -157,7 +184,7 @@ object Song {
 
 // Mono samples and sample rate. Handles 8/16/24/32-bit PCM and 32-bit float.
 fun readWav(bytes: ByteArray): Pair<FloatArray, Int> {
-    require(bytes.size in 44..10_000_000 && String(bytes, 0, 4) == "RIFF" && String(bytes, 8, 4) == "WAVE")
+    require(bytes.size in 44..40_000_000 && String(bytes, 0, 4) == "RIFF" && String(bytes, 8, 4) == "WAVE")
     val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
     var at = 12; var format = 0; var channels = 0; var rate = 0; var bits = 0
     while (at + 8 <= bytes.size) {
@@ -200,7 +227,7 @@ fun toast(context: Context, text: String) = Toast.makeText(context, text, Toast.
 object Project {
     private var loaded = false
 
-    private fun encode() = JSONObject().put("version", 8).put("tempo", Song.tempo.toDouble()).put("swing", Song.swing.toDouble())
+    private fun encode() = JSONObject().put("version", 8).put("name", Song.name).put("tempo", Song.tempo.toDouble()).put("swing", Song.swing.toDouble())
         .put("master", JSONArray(Song.master.toList()))
         .put("machines", JSONArray().apply {
             Song.machines.forEachIndexed { k, m ->
@@ -216,7 +243,7 @@ object Project {
     // Before version 5 there were eight one-bar patterns, and the song held pattern numbers.
     private fun machine(type: Int, cells: Map<Int, Int>, song: List<Int>, params: List<Float>,
                         lengths: List<Int>? = null) = Machine(type).also { m ->
-        require(type in SYNTH..STRINGS)
+        require(type in SYNTH..WAVE)
         val old = lengths == null
         cells.forEach { (i, v) -> if (i in 0 until 49152 && v > 0) m.cells[i] = v }
         song.forEachIndexed { i, v -> if (v >= 0) m.song[i] = (if (old) v * 8 else v).coerceAtMost(511) }
@@ -230,6 +257,18 @@ object Project {
             val step = if (eightPatterns) i / 16 * 128 + i % 16 else i
             if (v > 0) put(step * 6, if (type == SYNTH) noteCell(v.coerceAtMost(127), 1, 100) else v.coerceAtMost(255))
         }
+    }
+
+    fun newSong(context: Context) {
+        for (k in 0 until 14) Song.put(context, k, null)
+        Song.put(context, 0, Machine(SYNTH))
+        Song.put(context, 1, Machine(DRUMS))
+        Song.name = "song"
+        Song.tempo = 120f; NativeEngine.tempo(120f)
+        Song.swing = 0f; NativeEngine.swing(0f)
+        MasterControls.forEachIndexed { i, c -> Song.master[i] = c.default; NativeEngine.master(i, c.default) }
+        Song.loop = false; Song.select(0, 0)
+        History.clear()
     }
 
     // Parses everything before changing the song. Versions 1 to 3 had one synth and one drum machine.
@@ -285,6 +324,7 @@ object Project {
         }
         Song.swing = o.optDouble("swing", 0.0).toFloat().coerceIn(0f, .5f)
         NativeEngine.swing(Song.swing)
+        Song.name = o.optString("name", "song")
         History.clear()
         for (k in 0 until 14) Song.put(context, k, found[k])
     }
@@ -369,16 +409,21 @@ object Project {
     }
 
     // Returns a message for the user. Runs off the main thread.
-    fun exportWav(context: Context, uri: Uri): String = runCatching {
-        val pcm = NativeEngine.bounce()
-        check(pcm.isNotEmpty())
+    fun wav(pcm: ShortArray): ByteArray {
         val data = pcm.size * 2
         val wav = ByteBuffer.allocate(44 + data).order(ByteOrder.LITTLE_ENDIAN)
         wav.put("RIFF".toByteArray()).putInt(36 + data).put("WAVEfmt ".toByteArray())
         wav.putInt(16).putShort(1).putShort(2).putInt(48000).putInt(192000).putShort(4).putShort(16)
         wav.put("data".toByteArray()).putInt(data)
         for (s in pcm) wav.putShort(s)
-        context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(wav.array()) }
+        return wav.array()
+    }
+
+    // Returns a message for the user. Runs off the main thread. With LOOP on, only that section.
+    fun exportWav(context: Context, uri: Uri): String = runCatching {
+        val pcm = NativeEngine.bounce(-1)
+        check(pcm.isNotEmpty())
+        context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(wav(pcm)) }
         "Exported"
     }.getOrDefault("Export failed. Is anything in the Song view?")
 }

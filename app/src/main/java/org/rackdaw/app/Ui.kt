@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.animation.*
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
@@ -47,7 +48,10 @@ private fun play(on: Boolean) { Song.playing = on; NativeEngine.playing(on) }
 
 @Composable
 private fun Choice(text: String, on: Boolean, click: () -> Unit) {
-    if (on) Button(click) { Text(text) } else TextButton(click) { Text(text) }
+    Box(Modifier.height(28.dp).background(if (on) Pink else Color.Transparent, RoundedCornerShape(6.dp))
+        .clickable(onClick = click).padding(horizontal = 9.dp), contentAlignment = Alignment.Center) {
+        NeonText(text, if (on) Color.Black else Color.White, 12)
+    }
 }
 
 @Composable
@@ -72,7 +76,7 @@ fun RackScreen() {
             direction = by
             val pages = Song.machines.indices.flatMap { k ->
                 val m = Song.machines[k]
-                when { m == null -> emptyList(); else -> listOf(k to true, k to false) }
+                when { m == null -> emptyList(); m.type == AUDIO -> listOf(k to true); else -> listOf(k to true, k to false) }
             }
             if (pages.isEmpty()) return
             val now = pages.indexOf(slot to sound).coerceAtLeast(0)
@@ -81,7 +85,7 @@ fun RackScreen() {
         }
         val context = LocalContext.current
         var dragging by remember { mutableStateOf(false) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        if (!(Song.collapsed && view == 1 && !sound)) Row(verticalAlignment = Alignment.CenterVertically) {
             Transport(if (Song.playing) 1 else 0) { play(!Song.playing) }
             Transport(if (Song.recording) 3 else 2) { Song.recording = !Song.recording }
             PadButton(if (Song.songMode) "SONG" else "PTRN", false, Cyan) {
@@ -102,7 +106,10 @@ fun RackScreen() {
                 History.mark()
                 Song.machines.forEachIndexed { i, m -> if (m != null) { m.params[13] = 0f; NativeEngine.param(i, 13, 0f) } }
             }
-            PadButton("UNDO", false, Cyan) { History.undo(context) }
+            PadButton("CLICK", Song.metronome, Cyan) { Song.metronome = !Song.metronome; NativeEngine.clicks(Song.metronome, Song.countIn) }
+            PadButton("1234", Song.countIn, Cyan) { Song.countIn = !Song.countIn; NativeEngine.clicks(Song.metronome, Song.countIn) }
+            PadButton("↶", History.canUndo, Cyan) { History.undo(context) }
+            PadButton("↷", History.canRedo, Cyan) { History.redo(context) }
         }
         when (view) {
             0 -> Machines {
@@ -127,6 +134,9 @@ fun RackScreen() {
 private fun Editor(k: Int, m: Machine, sound: Boolean, show: (Boolean) -> Unit, flip: (Int) -> Unit) {
     val context = LocalContext.current
     var fx by remember { mutableStateOf(false) }
+    if (m.type == AUDIO) { AudioModule(k, m); return }
+    var drawing by remember { mutableStateOf(false) }
+    if (drawing) AutomationEditor(k, m) { drawing = false }
     var expanded by remember { mutableStateOf(false) }
     if (expanded) PlayScreen(k, m) { expanded = false }
     var bar by remember { mutableIntStateOf(0) }
@@ -174,11 +184,17 @@ private fun Editor(k: Int, m: Machine, sound: Boolean, show: (Boolean) -> Unit, 
         }
         for ((i, v) in clip.cells) { m.cells[base + i] = v; NativeEngine.cell(k, base + i, v) }
     }
-    if (!sound) Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+    // A thin handle hides or shows the two header bars.
+    if (!sound) Box(Modifier.fillMaxWidth().height(16.dp).clickable { Song.collapsed = !Song.collapsed },
+        contentAlignment = Alignment.Center) {
+        NeonText(if (Song.collapsed) "▼ show bars" else "▲ hide bars", Color.Gray, 10)
+    }
+    if (!sound && !Song.collapsed) Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
         NeonText("${k + 1}. ${m.name}  ", accents(m.type).first)
         if (m.type == DRUMS) Choice("FX", fx) { fx = !fx }
         Choice("SOUND", false) { fx = false; show(true) }
         Ideas(k, m) { resize(it) }
+        Choice("AUTO", false) { drawing = true }
         Choice("<", false) { select(m.pattern - 1) }
         Text("Pattern ${m.pattern + 1}")
         Choice(">", false) { select(m.pattern + 1) }
@@ -324,7 +340,7 @@ private fun PianoRoll(k: Int, m: Machine) {
             if (at >= steps || pitch !in 36..96) continue
             val here = m.pattern * 128 + at
             val free = (0 until 6).map { here * 6 + it }.firstOrNull { it !in m.cells } ?: continue
-            val cell = noteCell(pitch, v shr 8 and 255, v shr 16)
+            val cell = noteCell(pitch, v shr 8 and 255, v shr 16 and 127, v shr 24)
             m.cells[free] = cell
             NativeEngine.cell(k, free, cell)
             added.add(free)
@@ -339,7 +355,7 @@ private fun PianoRoll(k: Int, m: Machine) {
         if (!editing) { History.mark(); editing = true }
         for (key in selected) {
             val v = m.cells[key] ?: continue
-            val cell = noteCell(v and 127, newLength ?: (v shr 8 and 255), newVelocity ?: (v shr 16))
+            val cell = noteCell(v and 127, newLength ?: (v shr 8 and 255), newVelocity ?: (v shr 16 and 127), v shr 24)
             m.cells[key] = cell
             NativeEngine.cell(k, key, cell)
         }
@@ -355,7 +371,16 @@ private fun PianoRoll(k: Int, m: Machine) {
                 if (Song.noteClip.isEmpty()) toast(context, "Nothing copied yet") else pasting = !pasting
             }
             PadButton("DELETE", false, color) { delete() }
+            PadButton("SNAP", false, color) {  // pull selected notes back onto the grid
+                History.mark()
+                for (key in selected) {
+                    val v = m.cells[key] ?: continue
+                    m.cells[key] = v and 0xFFFFFF; NativeEngine.cell(k, key, v and 0xFFFFFF)
+                }
+            }
         }
+        PadButton("FREE", Song.free, color) { Song.free = !Song.free }
+        PadButton("QUANT", Song.quantize, color) { Song.quantize = !Song.quantize }
         PadButton("GHOST", Song.ghost, color) { Song.ghost = !Song.ghost }
         var shapes by remember { mutableStateOf(false) }
         Box {
@@ -445,7 +470,7 @@ private fun PianoRoll(k: Int, m: Machine) {
                                 for (key in keys) { m.cells.remove(key); NativeEngine.cell(k, key, 0) }
                                 keys = from.map { (step, v) ->
                                     val key = (0 until 6).map { (base + step + right) * 6 + it }.first { it !in m.cells }
-                                    val cell = noteCell((v and 127) + up, v shr 8 and 255, v shr 16)
+                                    val cell = noteCell((v and 127) + up, v shr 8 and 255, v shr 16 and 127, v shr 24)
                                     m.cells[key] = cell
                                     NativeEngine.cell(k, key, cell)
                                     key
@@ -510,7 +535,7 @@ private fun PianoRoll(k: Int, m: Machine) {
                 val start = hit / 6
                 val oldNote = original and 127
                 val oldLength = original shr 8 and 255
-                val oldVelocity = original shr 16
+                val oldVelocity = original shr 16 and 127
                 val endX = (start - base + oldLength) * w
                 val handle = minOf(20.dp.toPx(), oldLength * w / 3)
                 val resizing = !editVelocity && down.position.x > endX - handle
@@ -532,18 +557,25 @@ private fun PianoRoll(k: Int, m: Machine) {
                         var v = original
                         if (editVelocity) {
                             val loud = (oldVelocity - moved.y / 1.5.dp.toPx()).roundToInt().coerceIn(1, 127)
-                            v = noteCell(oldNote, oldLength, loud)
+                            v = noteCell(oldNote, oldLength, loud, original shr 24)
                         } else if (resizing) {
                             val most = maxOf(1, end - start)
-                            v = noteCell(oldNote, (oldLength + steps).coerceIn(1, most), oldVelocity)
+                            v = noteCell(oldNote, (oldLength + steps).coerceIn(1, most), oldVelocity, original shr 24)
                         } else {
                             target = (start + steps).coerceIn(base, maxOf(base, end - 1))
                             val pitch = (oldNote - (moved.y / rowPx).roundToInt()).coerceIn(36, 96)
-                            v = noteCell(pitch, oldLength, oldVelocity)
+                            var offset = original shr 24
+                            if (Song.free) {  // move in eighths of a step
+                                val at = (((start + offset / 100f + moved.x / w) * 8).roundToInt() / 8f)
+                                    .coerceIn(base.toFloat(), maxOf(base, end - 1) + .875f)
+                                target = at.toInt()
+                                offset = ((at - target) * 100).toInt()
+                            }
+                            v = noteCell(pitch, oldLength, oldVelocity, offset)
                         }
                         val next = if (target == key / 6) key else freeAt(target)
                         if (next != null && (next != key || m.cells[key] != v)) {
-                            if ((v and 127) != (m.cells[key]?.and(127))) hear(v and 127, v shr 16)
+                            if ((v and 127) != (m.cells[key]?.and(127))) hear(v and 127, v shr 16 and 127)
                             if (next != key) put(key, 0)
                             put(next, v)
                             key = next
@@ -574,7 +606,7 @@ private fun PianoRoll(k: Int, m: Machine) {
                 // Other synths, as they line up with this pattern in the song; otherwise their selected pattern.
                 val start = m.song.indexOf(m.pattern * 8)
                 for (other in Song.machines) {
-                    if (other == null || other === m || other.type == DRUMS) continue
+                    if (other == null || other === m || other.type == DRUMS || other.type == AUDIO) continue
                     val tint = accents(other.type).first.copy(alpha = .25f)
                     for (b in 0 until steps / 16) {
                         val v = if (start >= 0) other.song.getOrElse(start + b) { -1 }
@@ -598,11 +630,11 @@ private fun PianoRoll(k: Int, m: Machine) {
                 val to = minOf(start - first + (v shr 8 and 255), steps)
                 val row = 96 - (v and 127)
                 if (to <= from || row !in 0..60) continue
-                drawRect(On.copy(alpha = .4f + .6f * (v shr 16) / 127f),
-                    Offset(from * w + 2, row * rowPx + 1), Size((to - from) * w - 3, rowPx - 3))
-                if (i in selected) drawRect(Color.White, Offset(from * w + 2, row * rowPx + 1),
+                drawRect(On.copy(alpha = .4f + .6f * (v shr 16 and 127) / 127f),
+                    Offset((from + (v shr 24) / 100f) * w + 2, row * rowPx + 1), Size((to - from) * w - 3, rowPx - 3))
+                if (i in selected) drawRect(Color.White, Offset((from + (v shr 24) / 100f) * w + 2, row * rowPx + 1),
                     Size((to - from) * w - 3, rowPx - 3), style = Stroke(2.dp.toPx()))
-                if (editVelocity) drawText(measure, "${v shr 16}", Offset(from * w + 6, row * rowPx),
+                if (editVelocity) drawText(measure, "${v shr 16 and 127}", Offset(from * w + 6, row * rowPx),
                     TextStyle(color = Color.White, fontSize = 12.sp))
                 else drawRect(Color.White, Offset(to * w - 8, row * rowPx + 3), Size(3f, rowPx - 7))
             }
@@ -801,7 +833,28 @@ private fun Sound(k: Int, m: Machine) {
                     KnobPanel("ENVELOPE", main, k, m, listOf(3 to "DECAY", 25 to "ACCENT"),
                         graph = { x -> exp(-x * 2f / p[3]) })
                 } else {
-                    if (m.type == SYNTH) KnobPanel("OSC", other, k, m, listOf(6 to "MIX", 7 to "SEMI", 20 to "FM", 21 to "UNISON"),
+                    if (m.type == WAVE) KnobPanel("WAVETABLE", other, k, m, listOf(51 to "WAVE A", 52 to "WAVE B", 6 to "MIX B", 7 to "SEMI B"),
+                        graph = { x ->
+                            fun shape(t: Float, pos: Float): Float {
+                                val f = t - floor(t); val q = pos * 3
+                                val sine = sin(f * 6.2831853f); val tri = 4 * abs(f - .5f) - 1
+                                val ramp = 2 * f - 1; val square = if (f < .5f) -1f else 1f
+                                return if (q < 1) sine + q * (tri - sine) else if (q < 2) tri + (q - 1) * (ramp - tri)
+                                    else ramp + (q - 2) * (square - ramp)
+                            }
+                            .5f + .4f * (shape(x * 2, p[51]) + p[6] * shape(x * 2 * 2f.pow(p[7] / 12f), p[52])) / (1f + p[6])
+                        })
+                    if (m.type == WAVE) KnobPanel("FILTER ENV", main, k, m,
+                        listOf(55 to "ATK", 56 to "DEC", 57 to "SUS", 58 to "REL", 59 to "AMT"), graph = { x ->
+                            val total = p[55] + p[56] + p[58] + .5f
+                            val t = x * total
+                            if (t < p[55]) t / p[55] else if (t < p[55] + p[56]) 1f - (1f - p[57]) * (t - p[55]) / p[56]
+                            else if (t < total - p[58]) p[57] else p[57] * (total - t) / p[58]
+                        })
+                    if (m.type == WAVE) WaveExtras(k, m, other)
+                    if (m.type == WAVE) KnobPanel("MOD", other, k, m, listOf(53 to "LFO>WAVE", 54 to "SUB", 20 to "FM", 21 to "UNISON"),
+                        graph = { x -> .5f + .4f * p[53] * sin(x * p[8] * 6.2831853f) })
+                    else if (m.type == SYNTH) KnobPanel("OSC", other, k, m, listOf(6 to "MIX", 7 to "SEMI", 20 to "FM", 21 to "UNISON"),
                         graph = { x ->
                             val detune = 2f.pow(p[7] / 12f)
                             val wobble = .3f * p[20] * sin(x * 2 * detune * 6.2831853f)
@@ -873,6 +926,42 @@ private fun toggleBlock(context: Context, k: Int, m: Machine, at: Int) {
 }
 
 // Lanes like a piano roll: tap to place or remove a pattern block, drag a block to move it.
+// Widens the selection so that no pattern block is cut in half.
+private fun wholeBlocks(): IntRange {
+    var a = Song.startBar
+    var b = Song.endBar
+    fun continues(bar: Int) = Song.machines.any { it != null && it.song[bar] >= 0 && it.song[bar] % 8 > 0 }
+    while (a > 0 && continues(a)) a--
+    while (b < 63 && continues(b + 1)) b++
+    return a..b
+}
+
+private fun copyBars(context: Context) {
+    val range = wholeBlocks()
+    Song.select(range.first, range.last)
+    Song.barClip = Song.machines.flatMapIndexed { k, m ->
+        if (m == null) emptyList() else range.map { Triple(k, it - range.first, m.song[it]) }
+    }
+    Song.barClipLength = range.last - range.first + 1
+    toast(context, "${Song.barClipLength} bars copied")
+}
+
+private fun pasteBars(context: Context, at: Int) {
+    val length = Song.barClipLength
+    if (length == 0) return
+    if (at + length > 64) return toast(context, "Not enough room at the end of the song")
+    History.mark()
+    fun set(k: Int, m: Machine, bar: Int, v: Int) { m.song[bar] = v; NativeEngine.arrange(k, bar, v) }
+    for ((k, offset, v) in Song.barClip) Song.machines[k]?.let { set(k, it, at + offset, v) }
+    // Remove the leftover tail of any block the paste cut through.
+    Song.machines.forEachIndexed { k, m ->
+        var bar = at + length
+        while (m != null && bar < 64 && m.song[bar] >= 0 && m.song[bar] % 8 > 0 &&
+            m.song[bar - 1] != m.song[bar] - 1) set(k, m, bar++, -1)
+    }
+    Song.select(at, at + length - 1)
+}
+
 @Composable
 private fun Timeline() {
     val context = LocalContext.current
@@ -887,6 +976,11 @@ private fun Timeline() {
     Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
         Dial("SWING", "${(Song.swing * 100).roundToInt()}%", Song.swing * 2, Cyan, Modifier.width(72.dp),
             { Song.swing = it / 2; NativeEngine.swing(Song.swing) }, {}, true)
+        PadButton("LOOP", Song.loop, Cyan) { Song.loop = !Song.loop; Song.region() }
+        PadButton("COPY", false, Cyan) { copyBars(context) }
+        PadButton("PASTE", false, Cyan) { pasteBars(context, Song.startBar) }
+        PadButton("REPEAT", false, Cyan) { copyBars(context); pasteBars(context, Song.endBar + 1) }
+        NeonText(" bars ${Song.startBar + 1}-${Song.endBar + 1}   ", Color.White, 11)
         NeonText("${m.name} pattern ", accents(m.type).first, 12)
         for (p in 0 until 64) PadButton(if (p in filled) "${p + 1} •" else "${p + 1}", m.pattern == p, accents(m.type).first) {
             m.pattern = p; NativeEngine.select(picked, p)
@@ -914,7 +1008,18 @@ private fun Timeline() {
                     val down = awaitFirstDown()
                     val top = 20.dp.toPx()
                     val bar = (down.position.x / barPx).toInt().coerceIn(0, 63)
-                    if (down.position.y < top) return@awaitEachGesture
+                    if (down.position.y < top) {  // the ruler selects bars
+                        down.consume()
+                        Song.select(bar, bar)
+                        while (true) {
+                            val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            c.consume()
+                            val other = (c.position.x / barPx).toInt().coerceIn(0, 63)
+                            Song.select(minOf(bar, other), maxOf(bar, other))
+                            if (!c.pressed) break
+                        }
+                        return@awaitEachGesture
+                    }
                     val k = used.getOrNull(((down.position.y - top) / lanePx).toInt()) ?: return@awaitEachGesture
                     val machine = Song.machines[k] ?: return@awaitEachGesture
                     fun set(b: Int, v: Int) { machine.song[b] = v; NativeEngine.arrange(k, b, v) }
@@ -967,9 +1072,23 @@ private fun Timeline() {
                     drawRect(if (b % 4 == 0) Head else Off, Offset(b * barPx, top), Size(1f, size.height))
                     drawText(measure, "${b + 1}", Offset(b * barPx + 3, 0f), TextStyle(color = Color.White, fontSize = 10.sp))
                 }
+                drawRect((if (Song.loop) Cyan else Color.White).copy(alpha = .18f), Offset(Song.startBar * barPx, 0f),
+                    Size((Song.endBar - Song.startBar + 1) * barPx, size.height))
                 if (Song.songMode && pos >= 0) drawRect(Color.White, Offset(pos * barPx / 16, 0f), Size(3f, size.height))
             }
         }
+    }
+}
+
+// Peak level from -48 to 0 dB; red when close to the limiter.
+@Composable
+private fun Meter(k: Int) {
+    var level by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(k) { while (true) withFrameNanos { level = NativeEngine.level(k) } }
+    Canvas(Modifier.fillMaxWidth().height(8.dp).background(Color.Black)) {
+        val x = ((20 * log10(maxOf(level, .0001f)) + 48) / 48).coerceIn(0f, 1f)
+        drawRect(if (level > .9f) Color.Red else if (level > .5f) Color.Yellow else Color(0xFF3DFF6E),
+            size = Size(x * size.width, size.height))
     }
 }
 
@@ -977,10 +1096,14 @@ private fun Timeline() {
 private fun Mixer() {
     Row(Modifier.fillMaxSize().horizontalScroll(rememberScrollState()).verticalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Panel("MASTER", Color.White, Modifier.width(80.dp)) { Meter(-1) }
         Song.machines.forEachIndexed { k, m ->
             if (m != null) Panel("${k + 1} ${m.name}", accents(m.type).first, Modifier.width(104.dp)) {
+                Meter(k)
                 Knob(k, m, 10, Modifier.fillMaxWidth(), "LEVEL")
                 Knob(k, m, 11, Modifier.fillMaxWidth(), "PAN")
+                Knob(k, m, 72, Modifier.fillMaxWidth(), "REVERB")
+                Knob(k, m, 73, Modifier.fillMaxWidth(), "DUCK")
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Toggle(k, m, 12, "M", Color(0xFFFF5A5A))
                     Toggle(k, m, 13, "S", Color(0xFFFFE04D))
@@ -995,6 +1118,7 @@ private fun FileMenu() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         uri?.let { Project.save(context, it) }
     }
@@ -1006,9 +1130,16 @@ private fun FileMenu() {
             toast(context, withContext(Dispatchers.IO) { Project.exportWav(context, uri) })
         }
     }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("Start a new song?") },
+        text = { Text("Anything you have not saved with Save as will be lost.") },
+        confirmButton = { TextButton({ confirm = false; play(false); Project.newSong(context) }) { Text("New song") } },
+        dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } })
     Box {
         OutlinedButton({ expanded = true }) { Text("File") }
         DropdownMenu(expanded, { expanded = false }) {
+            DropdownMenuItem({ Text("New song") }, { expanded = false; confirm = true })
             DropdownMenuItem({ Text("Save as") }, { expanded = false; save.launch("song.rackdaw.zip") })
             DropdownMenuItem({ Text("Open") }, { expanded = false; open.launch(arrayOf("*/*")) })
             DropdownMenuItem({ Text("Export WAV") }, { expanded = false; export.launch("song.wav") })
@@ -1018,8 +1149,8 @@ private fun FileMenu() {
 
 // Play triangle (0), stop square (1), record off (2) and on (3).
 @Composable
-private fun Transport(icon: Int, click: () -> Unit) {
-    Canvas(Modifier.size(44.dp, 40.dp).clickable(onClick = click).padding(10.dp)) {
+fun Transport(icon: Int, click: () -> Unit) {
+    Canvas(Modifier.size(34.dp, 30.dp).clickable(onClick = click).padding(7.dp)) {
         val d = size.minDimension
         when (icon) {
             0 -> drawPath(Path().apply { moveTo(2f, 0f); lineTo(d, d / 2); lineTo(2f, d); close() }, Color(0xFF3DFF6E))

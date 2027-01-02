@@ -33,6 +33,8 @@ val Neon = darkColorScheme(primary = Pink, secondary = Cyan, background = Night,
 fun accents(type: Int) = when (type) {
     PCM -> Color(0xFF4DFF91) to Color(0xFFFFC23D)
     BASS -> Color(0xFFFF8A2B) to Color(0xFFFFF04D)
+    AUDIO -> Color(0xFFFF6B6B) to Color(0xFFFFB0B0)
+    WAVE -> Color(0xFF4D8DFF) to Color(0xFFB6F35C)
     STRINGS -> Color(0xFF9D7BFF) to Color(0xFF5CFFE0)
     else -> Cyan to Pink
 }
@@ -75,7 +77,7 @@ fun Dial(name: String, value: String, position: Float, accent: Color, modifier: 
     val onChange by rememberUpdatedState(change)
     val onDone by rememberUpdatedState(done)
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Canvas(Modifier.size(if (small) 30.dp else 36.dp).pointerInput(Unit) {
+        Canvas(Modifier.size(if (small) 24.dp else 36.dp).pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 down.consume()
@@ -115,14 +117,14 @@ fun Dial(name: String, value: String, position: Float, accent: Color, modifier: 
 @Composable
 fun PadButton(label: String, lit: Boolean, color: Color, click: () -> Unit) {
     val shape = RoundedCornerShape(5.dp)
-    Box(Modifier.padding(horizontal = 2.dp).size(64.dp, 40.dp).clickable(onClick = click),
+    Box(Modifier.padding(horizontal = 1.dp).height(30.dp).widthIn(min = 44.dp).clickable(onClick = click),
         contentAlignment = Alignment.Center) {
         Art(if (lit) "button_down" else "button_up", Modifier.matchParentSize()) { m ->
             val face = if (lit) listOf(Color(0xFF23252E), Color(0xFF3A3E4C)) else listOf(Color(0xFF6E7385), Color(0xFF2C2F3A))
             Box(m.background(Brush.verticalGradient(face), shape).border(1.5.dp, Color(0xFF0B0C11), shape))
         }
-        Box(Modifier.align(Alignment.TopCenter).padding(top = 5.dp).size(36.dp, 4.dp)
+        Box(Modifier.align(Alignment.TopCenter).padding(top = 3.dp).size(26.dp, 2.dp)
             .background(if (lit) color else Color(0xFF15161D), shape))
-        NeonText(label, if (lit) color else Color.White, 11)
+        Box(Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp)) { NeonText(label, if (lit) color else Color.White, 10) }
     }
 }

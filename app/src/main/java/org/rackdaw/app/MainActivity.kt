@@ -9,7 +9,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Project.restore(this)
-        setContent { MaterialTheme(colorScheme = Neon) { Surface { RackScreen() } } }
+        setContent { MaterialTheme(colorScheme = Neon) { Surface { RackScreen(); Overlay.page?.invoke() } } }
     }
     override fun onStart() { super.onStart(); NativeEngine.start(); Midi.start(this) }
     override fun onStop() {

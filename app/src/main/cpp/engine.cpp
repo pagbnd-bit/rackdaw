@@ -26,16 +26,21 @@ public:
         synth.bank = std::move(b);
         if (running_) open();
     }
-    std::vector<int16_t> render() {
+    // only >= 0 mutes every other machine, for stems.
+    std::vector<int16_t> render(int only) {
         std::unique_ptr<Rack> copy;
         { std::lock_guard<std::mutex> g(lock_); copy = rack.copy(); }
+        if (only >= 0) for (int k = 0; k < Rack::kSlots; ++k) {
+            copy->slots[k].params[MUTE].store(k == only ? 0.f : 1.f);
+            copy->slots[k].params[SOLO].store(0);
+        }
         return bounce(*copy);
     }
 
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream*, void* data, int32_t frames) override {
         NoteEvent e;
         while (queue_.pop(e)) {
-            if (rack.slots[e.slot].type.load() == Rack::DRUMS) {  // audition a channel
+            if (Rack::sampler(rack.slots[e.slot].type.load())) {  // audition a channel
                 if (e.on) rack.slots[e.slot].drums.trigger(1 << e.note);
                 continue;
             }
@@ -43,6 +48,7 @@ public:
             synth.sampled = rack.slots[e.slot].type.load() == Rack::PCM;
             synth.bass = rack.slots[e.slot].type.load() == Rack::BASS;
             synth.pluck = rack.slots[e.slot].type.load() == Rack::STRINGS;
+            synth.table = rack.slots[e.slot].type.load() == Rack::WAVE;
             synth.unison = rack.slots[e.slot].params[UNISON].load();
             e.on ? synth.noteOn(e.note, e.velocity) : synth.noteOff(e.note);
         }
@@ -99,6 +105,13 @@ JNI(void, param)(JNIEnv*, jobject, jint k, jint i, jfloat v) { slot(k).params[i]
 JNI(void, automate)(JNIEnv*, jobject, jint k, jint i, jfloat v) { if (i >= 0 && i < LANES * Rack::kPoints) slot(k).lanes[i].store(v); }
 JNI(void, master)(JNIEnv*, jobject, jint i, jfloat v) { engine.rack.master[i].store(v); }
 JNI(void, swing)(JNIEnv*, jobject, jfloat v) { engine.rack.swing.store(v); }
+JNI(jfloat, phase)(JNIEnv*, jobject) { return engine.rack.phase.load(); }
+JNI(void, region)(JNIEnv*, jobject, jint start, jint end, jboolean loop) {
+    engine.rack.startBar.store(start); engine.rack.loopEnd.store(end); engine.rack.loop.store(loop);
+}
+JNI(void, clicks)(JNIEnv*, jobject, jboolean metronome, jboolean countIn) {
+    engine.rack.metronome.store(metronome); engine.rack.countIn.store(countIn);
+}
 JNI(void, tempo)(JNIEnv*, jobject, jfloat bpm) { engine.rack.tempo.store(bpm); }
 JNI(void, playing)(JNIEnv*, jobject, jboolean on) { engine.rack.playing.store(on); }
 JNI(void, songMode)(JNIEnv*, jobject, jboolean on) { engine.rack.songMode.store(on); }
@@ -119,8 +132,10 @@ JNI(void, sample)(JNIEnv* env, jobject, jint k, jint ch, jfloatArray data, jint 
     env->GetFloatArrayRegion(data, 0, static_cast<jsize>(s->data.size()), s->data.data());
     engine.sample(k, ch, s);
 }
-JNI(jshortArray, bounce)(JNIEnv* env, jobject) {
-    const auto pcm = engine.render();
+// Peak of one machine, or of the whole mix for -1.
+JNI(jfloat, level)(JNIEnv*, jobject, jint k) { return k < 0 ? engine.rack.level.load() : slot(k).level.load(); }
+JNI(jshortArray, bounce)(JNIEnv* env, jobject, jint only) {
+    const auto pcm = engine.render(only);
     jshortArray out = env->NewShortArray(static_cast<jsize>(pcm.size()));
     if (out && !pcm.empty()) env->SetShortArrayRegion(out, 0, static_cast<jsize>(pcm.size()), pcm.data());
     return out;

@@ -56,6 +56,10 @@ class Drums {
 public:
     Drums() { for (int c = 0; c < 8; ++c) { sample[c] = builtIn(c); pos_[c] = -1; } }
     void reset() { for (auto& p : pos_) p = -1; }
+    void resume(int c, double seconds) {
+        const double at = seconds * sample[c]->rate;
+        pos_[c] = at < sample[c]->data.size() ? at : -1;
+    }
     void trigger(int mask) { for (int c = 0; c < 8; ++c) if (mask & (1 << c)) pos_[c] = 0; }
     // p: eight volumes, then eight tunings in semitones, then eight decays (1 = whole sample).
     void add(float* out, int frames, float sr, const float* p = nullptr) {

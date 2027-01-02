@@ -11,6 +11,8 @@ object History {
 
     private val past = mutableStateListOf<Shot>()
     val canUndo get() = past.isNotEmpty()
+    private val future = mutableStateListOf<Shot>()
+    val canRedo get() = future.isNotEmpty()
 
     private fun now() = Shot(Song.tempo, Song.machines.map { m ->
         m?.let { Part(it.type, it.cells.toMap(), it.song.toList(), it.lengths.toList(),
@@ -19,18 +21,30 @@ object History {
 
     fun mark() {
         val shot = now()
+        future.clear()
         if (past.lastOrNull() == shot) return
         past.add(shot)
         if (past.size > 50) past.removeAt(0)
     }
 
-    fun clear() = past.clear()
+    fun clear() { past.clear(); future.clear() }
 
     // Sends the engine only what differs.
     fun undo(context: Context) {
         val current = now()
         while (past.isNotEmpty() && past.last() == current) past.removeAt(past.lastIndex)
         val shot = past.removeLastOrNull() ?: return
+        future.add(current)
+        apply(context, shot)
+    }
+
+    fun redo(context: Context) {
+        val shot = future.removeLastOrNull() ?: return
+        past.add(now())
+        apply(context, shot)
+    }
+
+    private fun apply(context: Context, shot: Shot) {
         Song.tempo = shot.tempo
         NativeEngine.tempo(shot.tempo)
         shot.master.forEachIndexed { i, v -> Song.master[i] = v; NativeEngine.master(i, v) }
@@ -55,8 +69,8 @@ object History {
             sync(m.lengths, p.lengths) { i, v -> NativeEngine.length(k, i, v) }
             sync(m.params, p.params) { i, v -> NativeEngine.param(k, i, v) }
             val target: Machine = m
-            sync(m.samples, p.samples) { i, v -> if (target.type == DRUMS) Song.loadSample(context, k, i, v) }
-            if (target.type == PCM) Song.loadBank(context, k, target)
+            sync(m.samples, p.samples) { i, v -> if (target.type == DRUMS || target.type == AUDIO) Song.loadSample(context, k, i, v) }
+            if (target.type == PCM || target.type == WAVE) Song.loadBank(context, k, target)
         }
     }
 }

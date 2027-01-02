@@ -18,10 +18,14 @@ object NativeEngine {
     external fun master(index: Int, value: Float)
     external fun process(data: FloatArray, rate: Int, type: Int, a: Float, b: Float): FloatArray
     external fun kit(slot: Int, channel: Int, sound: Int)
+    external fun phase(): Float
+    external fun region(start: Int, end: Int, loop: Boolean)
+    external fun clicks(metronome: Boolean, countIn: Boolean)
     external fun tempo(bpm: Float)
     external fun playing(on: Boolean)
     external fun songMode(on: Boolean)
     external fun position(): Int
     external fun sample(slot: Int, channel: Int, data: FloatArray?, rate: Int)
-    external fun bounce(): ShortArray
+    external fun bounce(only: Int): ShortArray
+    external fun level(slot: Int): Float
 }

@@ -5,7 +5,7 @@ class Preset(val name: String, val values: Map<Int, Float>)
 
 private fun p(name: String, vararg v: Pair<Int, Number>) = Preset(name, v.associate { it.first to it.second.toFloat() })
 
-val SoundKnobs = listOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 20, 21, 23, 24, 25, 26)
+val SoundKnobs = listOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 20, 21, 23, 24, 25, 26, 51, 52, 53, 54) + (55..71)
 
 fun presetsFor(type: Int) = when (type) {
     SYNTH -> listOf(p("Init"),
@@ -33,6 +33,11 @@ fun presetsFor(type: Int) = when (type) {
         p("Pizzicato", 0 to 1500, 1 to .6, 3 to .05, 5 to .1),
         p("Steel", 0 to 8000, 1 to .8, 3 to 1.2, 5 to .5),
         p("Muted bass", 0 to 500, 1 to .2, 3 to .4, 5 to .08))
+    WAVE -> listOf(p("Init", 0 to 6000),
+        p("Super lead", 0 to 7000, 5 to .3, 6 to 1, 21 to .8, 51 to .66, 52 to .66),
+        p("Growl bass", 0 to 900, 1 to .5, 7 to -12, 8 to 3, 51 to .5, 53 to .8, 54 to .6),
+        p("Evolving pad", 0 to 2500, 2 to 1, 5 to 2, 6 to .7, 8 to .2, 21 to .5, 51 to .2, 53 to 1),
+        p("Glass pluck", 0 to 5000, 3 to .3, 4 to 0, 5 to .4, 7 to 12, 51 to 0, 52 to .33, 6 to .5))
     else -> listOf(p("Init", 0 to 600, 1 to .6, 24 to .5, 25 to .5),
         p("Acid squelch", 0 to 400, 1 to .9, 3 to .25, 24 to .8, 25 to .8),
         p("Deep sub", 0 to 250, 1 to .1, 24 to .2, 26 to 1),

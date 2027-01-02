@@ -97,14 +97,25 @@ fun Machines(edit: (Int) -> Unit) {
     val pos = playhead()
     fun add(k: Int, type: Int) { History.mark(); Song.put(context, k, Machine(type)) }
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ShareMenu()
+            NeonText("  ${Song.name}", Color.White, 12)
+        }
         Song.machines.forEachIndexed { k, m ->
             Plate {
                 NeonText("%02d".format(k + 1), Color(0xFFB0B4C4), 12)
                 if (m == null) {
                     NeonText("EMPTY", Color(0xFF777C8C), 14)
                     Spacer(Modifier.weight(1f))
-                    for ((label, type) in listOf("+ Synth" to SYNTH, "+ Drums" to DRUMS, "+ PCM" to PCM, "+ Bass" to BASS, "+ String" to STRINGS))
-                        OutlinedButton({ add(k, type) }) { Text(label, color = Color.White) }
+                    var menu by remember { mutableStateOf(false) }
+                    Box {
+                        OutlinedButton({ menu = true }) { Text("+ Add", color = Color.White) }
+                        DropdownMenu(menu, { menu = false }) {
+                            for ((label, type) in listOf("SubSynth" to SYNTH, "WaveSynth" to WAVE, "Drums" to DRUMS, "PCMSynth" to PCM,
+                                "BassLine" to BASS, "StringSynth" to STRINGS, "Audio track" to AUDIO))
+                                DropdownMenuItem({ Text(label) }, { menu = false; add(k, type) })
+                        }
+                    }
                 } else {
                     val color = accents(m.type).first
                     // Lit while this machine has something on the current step.

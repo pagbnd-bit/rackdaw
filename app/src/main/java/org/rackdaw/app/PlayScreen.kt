@@ -48,6 +48,10 @@ fun PlayScreen(k: Int, m: Machine, close: () -> Unit) {
     var octave by remember { mutableIntStateOf(if (m.type == BASS) 2 else 3) }
     var lock by remember { mutableStateOf(false) }
     var edit by remember { mutableStateOf(false) }
+    var strum by remember { mutableStateOf(false) }  // omnichord: pads hold only the chord's notes
+    var sevenths by remember { mutableStateOf(false) }
+    var loud by remember { mutableFloatStateOf(.75f) }  // chord volume
+    var picked by remember { mutableStateOf<List<Int>>(emptyList()) }  // last chord, for the strum pads
     var latched by remember { mutableStateOf<String?>(null) }
     var latchedNotes by remember { mutableStateOf(emptyList<Int>()) }
     val accent = accents(m.type).first
@@ -74,10 +78,14 @@ fun PlayScreen(k: Int, m: Machine, close: () -> Unit) {
     }
     DisposableEffect(Unit) { onDispose { latchedNotes.forEach { Live.release(k, it) } } }
     fun notesOf(c: Chord) = c.steps.map { 48 + c.root + it }
+    fun sound(c: Chord) {
+        picked = c.steps.map { c.root + it }
+        notesOf(c).forEach { Live.press(k, it, (loud * 127).toInt().coerceIn(1, 127)) }
+    }
 
     @Composable
     fun ChordRow(row: Int) {
-        Row(Modifier.fillMaxWidth().height(40.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             for (i in 0 until 7) {
                 val slotId = "$key:${Song.playScale}:$row:$i"
                 val chosen = Song.chordChoice[slotId]
@@ -95,11 +103,11 @@ fun PlayScreen(k: Int, m: Machine, close: () -> Unit) {
                             if (lock) {
                                 val same = latched == slotId
                                 stop()
-                                if (!same) { latched = slotId; latchedNotes = notesOf(c); latchedNotes.forEach { Live.press(k, it) } }
+                                if (!same) { latched = slotId; latchedNotes = notesOf(c); sound(c) }
                                 waitForUpOrCancellation()
                             } else {
                                 held = true
-                                notesOf(c).forEach { Live.press(k, it) }
+                                sound(c)
                                 try {
                                     // Stay held even if the finger wanders off the button.
                                     do { val e = awaitPointerEvent(); e.changes.forEach { it.consume() } }
@@ -120,13 +128,18 @@ fun PlayScreen(k: Int, m: Machine, close: () -> Unit) {
     @Composable
     fun KeyRow(shift: Int, modifier: Modifier) {
         val low = 12 * (octave + 1 + shift)
-        if (scaleName == "Chromatic") Keyboard(k, low, accent, modifier, low + 16)
-        else ScalePads(k, (low..low + 16).filter { (it - key + 1200) % 12 in scale }, key, accent, modifier)
+        if (strum) {
+            // Two octaves of the chord per row; slide across to strum.
+            val tones = picked.ifEmpty { default(0, 0)?.let { c -> c.steps.map { c.root + it } }.orEmpty() }
+            val notes = (low..low + 24).filter { n -> tones.any { (n - it + 1200) % 12 == 0 } }
+            ScalePads(k, notes, (tones.firstOrNull() ?: 0) % 12, accent, modifier)
+        } else if (scaleName == "Chromatic") Keyboard(k, low, accent, modifier, low + 19)
+        else ScalePads(k, (low..low + 19).filter { (it - key + 1200) % 12 in scale }, key, accent, modifier)
     }
 
-    Dialog(close, DialogProperties(usePlatformDefaultWidth = false)) {
+    FullScreen({ stop(); close() }) {
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.safeDrawingPadding().padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.fillMaxSize().padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                     var keyMenu by remember { mutableStateOf(false) }
                     var scaleMenu by remember { mutableStateOf(false) }
@@ -142,7 +155,12 @@ fun PlayScreen(k: Int, m: Machine, close: () -> Unit) {
                             Scales.forEachIndexed { i, s -> DropdownMenuItem({ Text(s.first) }, { stop(); Song.playScale = i; scaleMenu = false }) }
                         }
                     }
+                    PadButton("STRUM", strum, accent) { strum = !strum }
                     PadButton("LOCK", lock, accent) { stop(); lock = !lock }
+                    PadButton("7THS", sevenths, accent) { stop(); sevenths = !sevenths }
+                    Dial("VOL", "${(loud * 100).toInt()}", loud, accent, Modifier.width(56.dp), { loud = it }, {}, true)
+                    Transport(if (Song.playing) 1 else 0) { Song.playing = !Song.playing; NativeEngine.playing(Song.playing) }
+                    Transport(if (Song.recording) 3 else 2) { Song.recording = !Song.recording }
                     PadButton("PICK", edit, accent) { stop(); edit = !edit }
                     PadButton("OCT −", false, accent) { if (octave > 1) octave-- }
                     NeonText("C$octave", Color.White, 12)
@@ -158,10 +176,8 @@ fun PlayScreen(k: Int, m: Machine, close: () -> Unit) {
                         }, { Text(n) })
                     }
                 }
-                KeyRow(2, Modifier.fillMaxWidth().weight(1f))
-                ChordRow(1)
                 KeyRow(1, Modifier.fillMaxWidth().weight(1f))
-                ChordRow(0)
+                ChordRow(if (sevenths) 1 else 0)
                 KeyRow(0, Modifier.fillMaxWidth().weight(1f))
             }
         }

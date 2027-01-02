@@ -21,11 +21,16 @@ object Live {
         if (!Song.recording || !Song.playing || pos < 0) return
         val v = if (Song.songMode) m.song[pos / 16] else m.pattern * 8 + pos / 16 % m.lengths[m.pattern]
         if (v < 0) return
-        val step = v * 16 + pos % 16
+        // Quantized notes go to the nearest step; otherwise the time past the step is kept.
+        val late = NativeEngine.phase().coerceIn(0f, .99f)
+        val drumsOnly = m.type == DRUMS
+        val near = if ((Song.quantize || drumsOnly) && late > .5f) 1 else 0
+        val step = v * 16 + (pos % 16 + near).coerceAtMost(15)
+        val offset = if (Song.quantize || drumsOnly) 0 else (late * 100).toInt()
         val drums = m.type == DRUMS
         val key = if (drums) step * 6 else (0 until 6).map { step * 6 + it }.firstOrNull { it !in m.cells } ?: return
         History.mark()
-        val cell = if (drums) (m.cells[key] ?: 0) or (1 shl note) else noteCell(note, 1, velocity)
+        val cell = if (drums) (m.cells[key] ?: 0) or (1 shl note) else noteCell(note, 1, velocity, offset)
         m.cells[key] = cell
         NativeEngine.cell(k, key, cell)
         if (!drums) held[k to note] = Held(k, key, pos)
@@ -40,7 +45,7 @@ object Live {
         val pos = NativeEngine.position()
         if (pos < 0) return
         val length = (pos - h.start).coerceIn(1, 128)
-        val longer = noteCell(cell and 127, length, cell shr 16)
+        val longer = noteCell(cell and 127, length, cell shr 16 and 127, cell shr 24)
         m.cells[h.key] = longer
         NativeEngine.cell(h.k, h.key, longer)
     }
@@ -106,7 +111,7 @@ object Midi {
     private fun handle(type: Int, note: Int, value: Int) {
         val k = if (Song.machines[Song.focus] != null) Song.focus else Song.machines.indexOfFirst { it != null }
         if (type == 0x90 && value > 0) {
-            val m = Song.machines.getOrNull(k) ?: return
+            val m = Song.machines.getOrNull(k)?.takeIf { it.type != AUDIO } ?: return
             // General MIDI drum notes for kick, snare, hat, clap, open hat, tom, rim, cowbell.
             val n = if (m.type == DRUMS) listOf(36, 38, 42, 39, 46, 45, 37, 56).indexOf(note) else note
             if (n < 0) return

@@ -43,7 +43,7 @@ fun Ideas(k: Int, m: Machine, resize: (Int) -> Unit) {
                 if (from == null) {
                     val others = Song.machines.indices.filter { i ->
                         val o = Song.machines[i]
-                        i != k && o != null && o.type != DRUMS && patternNotes(o).isNotEmpty()
+                        i != k && o != null && o.type != DRUMS && o.type != AUDIO && patternNotes(o).isNotEmpty()
                     }
                     if (others.isEmpty()) DropdownMenuItem({ Text("First add notes to another synth") }, { open = false })
                     for (i in others) {
